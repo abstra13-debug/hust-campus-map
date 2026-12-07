@@ -7,7 +7,22 @@
 
 ## 技术栈
 
-（待定，第 1 天确认后填写：前端框架、后端框架、地图 SDK）
+- 前端：Vue 3 + TypeScript + Vite（目录 `src/frontend`）
+- 地图 SDK：高德 JS API 2.0（待接入；坐标用 GCJ-02，采集和画标记必须是同一套）
+- 后端：（待定，第 1 天确认后填写）
+
+### 启动前端
+
+```
+cd src/frontend
+npm install          # 或 pnpm install
+copy .env.example .env
+npm run dev          # 打开 http://localhost:5173
+```
+
+- `.env` 里 `VITE_USE_MOCK=true` 时用本地假数据（`src/mock/*.json`），不依赖后端
+- `/api` 请求由 vite 代理到 `http://localhost:3000`，跨域问题在开发期不会出现
+- 高德地图需要在 `.env` 填 `VITE_AMAP_KEY` 和 `VITE_AMAP_SECURITY_CODE`，否则地图区显示占位图
 
 ## 各模块
 
