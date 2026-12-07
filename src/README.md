@@ -15,9 +15,9 @@
 
 ```
 cd src/frontend
-npm install          # 或 pnpm install
-copy .env.example .env
-npm run dev          # 打开 http://localhost:5173
+pnpm install          # 或 npm install
+copy .env.example .env   # 在 src/frontend 目录里复制，填 VITE_AMAP_KEY 等
+pnpm dev              # 打开 http://localhost:5173
 ```
 
 - `.env` 里 `VITE_USE_MOCK=true` 时用本地假数据（`src/mock/*.json`），不依赖后端
