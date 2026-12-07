@@ -9,8 +9,8 @@
  *   · 后端没就绪时用 VITE_USE_MOCK=true 走本地 JSON
  */
 
-import type { ApiResp } from './types'
-import { ERROR_TEXT } from './types'
+import type { ApiResp } from '../types'
+import { ERROR_TEXT } from '../types'
 
 const env = (import.meta as any).env ?? {}
 

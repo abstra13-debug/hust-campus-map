@@ -1,0 +1,8 @@
+# pnpm v10 起构建脚本默认拦截、v11 起不再读 package.json 的 pnpm 字段，
+# 允许运行的构建脚本统一写在这里（esbuild 的 postinstall 用于校验平台二进制）。
+allowBuilds:
+  esbuild: true
+# 用扁平真实目录（npm 式）的 node_modules：
+# Windows 上符号链接/junction 的 realpath 在某些安全软件沙箱下解析不稳，
+# 扁平布局不依赖链接，任何人 clone 下来 install + dev 都不会踩这个问题。
+nodeLinker: hoisted
