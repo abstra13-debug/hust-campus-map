@@ -206,7 +206,13 @@ try {
   await screenshot('mobile-canteen-detail')
   await evaluate(`([...document.querySelectorAll('.dish-filters button')].find((el) => el.textContent.includes('10 元以内')))?.click()`)
   assert(await evaluate(`[...document.querySelectorAll('.dish-price')].every((el) => Number(el.textContent.replace('¥','')) <= 10)`), '菜品 10 元以内筛选生效')
-  await click('.detail-nav button')
+  // 详情页 →「导航到这里」：真实 Walking 或降级示意都必须给出用时（注意按钮在 .detail-action，不是 .detail-nav）
+  await click('.detail-action button')
+  await waitFor(`document.querySelector('.route-summary')`, 15000)
+  assert(await evaluate(`document.querySelector('.route-summary').innerText.includes('分钟')`), '详情页可直接发起导航并给出用时')
+  await screenshot('mobile-detail-route')
+  await evaluate(`document.querySelector('.navigation-top button')?.click()`)
+  await sleep(400)
   await setSearch('')
 
   await click('.fab')
