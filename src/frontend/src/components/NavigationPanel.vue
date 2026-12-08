@@ -11,12 +11,15 @@ const props = defineProps<{
   locating: boolean
   error: string
   origin: NavigationOrigin
+  /** 高德 URI 链接；空字符串表示当前没有可跳转的起终点 */
+  amapUrl: string
 }>()
 const emit = defineEmits<{
   close: []
   retry: []
   relocate: []
   origin: [origin: NavigationOrigin]
+  amap: []
 }>()
 
 function changeOrigin(event: Event) {
@@ -67,6 +70,18 @@ function changeOrigin(event: Event) {
           <AppIcon name="refresh" :size="15" /> {{ locating ? '定位中' : origin === 'location' ? '重新定位' : '重新规划' }}
         </button>
       </div>
+
+      <!-- 预览留在这里，真正的实时导航交给高德；data-amap-url 方便冒烟测试校验 -->
+      <button
+        v-if="route"
+        type="button"
+        class="route-amap"
+        :data-amap-url="amapUrl"
+        :disabled="!amapUrl"
+        @click="emit('amap')"
+      >
+        <AppIcon name="navigation" :size="16" /> 开始导航（高德地图）
+      </button>
     </section>
   </div>
 </template>
@@ -95,6 +110,10 @@ function changeOrigin(event: Event) {
 .route-controls select { flex: 1; min-width: 0; border: 0; outline: 0; appearance: none; background: transparent; color: var(--color-ink); font-size: 11px; }
 .route-controls button { min-height: 42px; padding: 0 11px; display: flex; align-items: center; gap: 5px; border-radius: 11px; background: var(--color-ink); color: white; font-size: 10px; cursor: pointer; }
 .route-controls button:disabled { opacity: .55; cursor: wait; }
+/* 去高德导航的主按钮：整个面板最显眼的一个动作 */
+.route-amap { margin-top: 11px; width: 100%; min-height: 46px; display: flex; align-items: center; justify-content: center; gap: 7px; border-radius: 13px; background: var(--color-primary); color: #fff; font-size: 13px; font-weight: 650; box-shadow: var(--shadow-float); cursor: pointer; }
+.route-amap:hover { background: var(--color-primary-deep); }
+.route-amap:disabled { opacity: .5; cursor: not-allowed; }
 .route-loading, .route-error { min-height: 67px; display: flex; align-items: center; gap: 13px; }
 .route-loading strong, .route-error strong { font-size: 13px; }
 .route-loading p, .route-error p { margin: 4px 0 0; color: var(--color-ink-3); font-size: 10px; }

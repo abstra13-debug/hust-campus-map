@@ -210,6 +210,11 @@ try {
   await click('.detail-action button')
   await waitFor(`document.querySelector('.route-summary')`, 15000)
   assert(await evaluate(`document.querySelector('.route-summary').innerText.includes('分钟')`), '详情页可直接发起导航并给出用时')
+  const amapUrl = await evaluate(`document.querySelector('[data-amap-url]')?.getAttribute('data-amap-url') || ''`)
+  assert(
+    amapUrl.startsWith('https://uri.amap.com/navigation?') && amapUrl.includes('mode=walk') && amapUrl.includes('coordinate=gaode'),
+    '导航面板提供「在高德地图中打开」的链接',
+  )
   await screenshot('mobile-detail-route')
   await evaluate(`document.querySelector('.navigation-top button')?.click()`)
   await sleep(400)

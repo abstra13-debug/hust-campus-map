@@ -13,6 +13,7 @@ import { getAllDishes, getPlaces } from '../api/places'
 import type { Category, Dish, NavigationOrigin, Place } from '../types'
 import { debounce, distanceMeters } from '../utils'
 import { subCategory } from '../utils/subCategory'
+import { buildAmapWalkingUrl, openUrl } from '../utils/amapLink'
 
 /* ---------- 数据：默认 mock，后端就绪后只切换环境变量 ---------- */
 const places = ref<Place[]>([])
@@ -251,6 +252,15 @@ const MANUAL_ORIGINS: Record<Exclude<NavigationOrigin, 'location'>, LngLat> = {
   'east-gate': [114.4192, 30.513],
   library: [114.41128, 30.51392],
 }
+/** 起点名称，用于生成高德 URI 的 from 名称 */
+const ORIGIN_LABEL: Record<NavigationOrigin, string> = {
+  location: '我的位置',
+  'south-gate': '南一门',
+  'east-gate': '东九门',
+  library: '图书馆',
+}
+/** 本次路线实际用的起点（高德跳转要和页面上的路线用同一份坐标） */
+const routeFrom = ref<LngLat | null>(null)
 
 async function startNavigation(place: Place) {
   closeDetail()
@@ -288,6 +298,7 @@ async function planRoute() {
       ? userLocation.value ?? MANUAL_ORIGINS['south-gate']
       : MANUAL_ORIGINS[origin.value]
     if (origin.value === 'location' && !userLocation.value) start = MANUAL_ORIGINS['south-gate']
+    routeFrom.value = start
     const destination = navigationPlace.value
     if (!destination || requestId !== routeRequest) return
     const result = await mapRef.value.planRoute(start, [destination.lng, destination.lat])
@@ -306,6 +317,21 @@ function relocateRoute() {
   origin.value = 'location'
   userLocation.value = null
   planRoute()
+}
+/** 高德 URI：起终点取「本次路线实际使用的点」，保证和页面上画的是同一份数据 */
+const amapUrl = computed(() => {
+  const from = routeFrom.value
+  const place = navigationPlace.value
+  if (!from || !place) return ''
+  return buildAmapWalkingUrl(
+    { lng: from[0], lat: from[1], name: ORIGIN_LABEL[origin.value] },
+    { lng: place.lng, lat: place.lat, name: place.name },
+  )
+})
+function openInAmap() {
+  if (!amapUrl.value) return
+  openUrl(amapUrl.value)
+  showToast('已在高德地图中打开步行导航')
 }
 function closeNavigation() {
   routeRequest++
@@ -457,7 +483,9 @@ onBeforeUnmount(() => {
       :locating="locating"
       :error="routeError"
       :origin="origin"
+      :amap-url="amapUrl"
       @close="closeNavigation"
+      @amap="openInAmap"
       @retry="planRoute"
       @relocate="relocateRoute"
       @origin="changeOrigin"
