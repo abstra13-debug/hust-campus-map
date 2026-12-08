@@ -1,0 +1,251 @@
+/**
+ * 无第三方依赖的 Chrome/CDP 冒烟测试。
+ * 默认测试 dist 生产包；先执行 pnpm build，再执行 node scripts/smoke.mjs。
+ * 也可通过 SMOKE_URL 指定一个已经运行的开发/预览服务。
+ */
+import { spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
+import { extname, join, resolve, sep } from 'node:path'
+
+let baseUrl = process.env.SMOKE_URL
+const outputDir = resolve('test-results')
+const chromeCandidates = [
+  process.env.CHROME_BIN,
+  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+  'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+  '/usr/bin/google-chrome',
+  '/usr/bin/chromium',
+].filter(Boolean)
+const chromePath = chromeCandidates.find((path) => existsSync(path))
+if (!chromePath) throw new Error('未找到 Chrome；可设置 CHROME_BIN 后重试')
+await mkdir(outputDir, { recursive: true })
+
+let server
+if (!baseUrl) {
+  const distDir = resolve('dist')
+  if (!existsSync(join(distDir, 'index.html'))) throw new Error('请先执行 pnpm build')
+  const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png' }
+  server = createServer(async (request, response) => {
+    try {
+      const pathname = decodeURIComponent(new URL(request.url || '/', 'http://localhost').pathname)
+      const relative = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '')
+      const filePath = resolve(distDir, relative)
+      if (filePath !== distDir && !filePath.startsWith(distDir + sep)) {
+        response.writeHead(403).end()
+        return
+      }
+      try {
+        const content = await readFile(filePath)
+        response.writeHead(200, { 'Content-Type': mime[extname(filePath)] || 'application/octet-stream' })
+        response.end(content)
+      } catch {
+        // 前端路由回退；带扩展名的资源不存在时仍返回 404。
+        if (extname(filePath)) response.writeHead(404).end()
+        else {
+          const content = await readFile(join(distDir, 'index.html'))
+          response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+          response.end(content)
+        }
+      }
+    } catch {
+      response.writeHead(400).end()
+    }
+  })
+  await new Promise((resolveListen) => server.listen(0, '127.0.0.1', resolveListen))
+  baseUrl = `http://127.0.0.1:${server.address().port}`
+}
+
+const debugPort = 9300 + (process.pid % 300)
+const profile = join(tmpdir(), `campus-map-smoke-${process.pid}`)
+const chrome = spawn(chromePath, [
+  '--headless=new',
+  `--remote-debugging-port=${debugPort}`,
+  '--remote-allow-origins=*',
+  `--user-data-dir=${profile}`,
+  '--no-first-run',
+  '--disable-gpu',
+  '--disable-breakpad',
+  '--disable-crashpad',
+  '--disable-crash-reporter',
+  '--noerrdialogs',
+  '--hide-scrollbars',
+  '--enable-logging=stderr',
+  'about:blank',
+], { stdio: ['ignore', 'ignore', 'inherit'] })
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+let socket
+const pending = new Map()
+const browserErrors = []
+let commandId = 0
+
+async function waitForHttp(url, timeout = 10000) {
+  const started = Date.now()
+  while (Date.now() - started < timeout) {
+    try {
+      const response = await fetch(url)
+      if (response.ok) return response.json()
+    } catch { /* Chrome 仍在启动 */ }
+    await sleep(100)
+  }
+  throw new Error(`等待 ${url} 超时`)
+}
+
+function send(method, params = {}) {
+  return new Promise((resolve, reject) => {
+    const id = ++commandId
+    pending.set(id, { resolve, reject })
+    socket.send(JSON.stringify({ id, method, params }))
+  })
+}
+
+async function evaluate(expression) {
+  const response = await send('Runtime.evaluate', {
+    expression,
+    returnByValue: true,
+    awaitPromise: true,
+  })
+  if (response.exceptionDetails) throw new Error(response.exceptionDetails.text || '页面脚本执行失败')
+  return response.result?.value
+}
+
+async function waitFor(expression, timeout = 8000) {
+  const started = Date.now()
+  while (Date.now() - started < timeout) {
+    if (await evaluate(`Boolean(${expression})`)) return
+    await sleep(100)
+  }
+  throw new Error(`等待条件超时：${expression}`)
+}
+
+async function click(selector) {
+  const ok = await evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return false; el.click(); return true; })()`)
+  if (!ok) throw new Error(`找不到可点击元素：${selector}`)
+}
+
+async function setSearch(value) {
+  await evaluate(`(() => {
+    const input = document.querySelector('.search-bar input');
+    if (!input) throw new Error('搜索框不存在');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(value)});
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`)
+  await sleep(450)
+}
+
+async function screenshot(name) {
+  const result = await send('Page.captureScreenshot', { format: 'png', fromSurface: true })
+  await writeFile(join(outputDir, `${name}.png`), Buffer.from(result.data, 'base64'))
+}
+
+function assert(condition, message) {
+  if (!condition) throw new Error(message)
+  console.log(`✓ ${message}`)
+}
+
+try {
+  const targets = await waitForHttp(`http://127.0.0.1:${debugPort}/json/list`)
+  const target = targets.find((item) => item.type === 'page')
+  socket = new WebSocket(target.webSocketDebuggerUrl)
+  await new Promise((resolve, reject) => {
+    socket.addEventListener('open', resolve, { once: true })
+    socket.addEventListener('error', reject, { once: true })
+  })
+  socket.addEventListener('message', (event) => {
+    const message = JSON.parse(event.data)
+    if (message.id && pending.has(message.id)) {
+      const item = pending.get(message.id)
+      pending.delete(message.id)
+      if (message.error) item.reject(new Error(message.error.message))
+      else item.resolve(message.result)
+    }
+    if (message.method === 'Runtime.exceptionThrown') {
+      browserErrors.push(message.params.exceptionDetails?.exception?.description || message.params.exceptionDetails?.text)
+    }
+  })
+  await send('Page.enable')
+  await send('Runtime.enable')
+  await send('Network.enable')
+  // 本组用例专门验证无 SDK 降级；避免本机 .env 中的 Key 造成中途切换。
+  await send('Network.setBlockedURLs', { urls: ['https://webapi.amap.com/*'] })
+
+  // 移动端完整主线。
+  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
+  await send('Page.navigate', { url: baseUrl })
+  await waitFor(`document.querySelectorAll('.pcard').length > 0`, 12000)
+  await sleep(400)
+  assert(await evaluate(`document.querySelectorAll('.pcard').length >= 3`), '移动端加载地点列表')
+  assert(await evaluate(`document.querySelector('.campus-map--fallback') && document.body.innerText.includes('校园示意模式')`), 'SDK 不可用时保持校园示意模式')
+  await screenshot('mobile-home')
+
+  await setSearch('咖啡')
+  assert(await evaluate(`document.querySelector('.sheet-count').textContent !== '0 个结果'`), '地点搜索返回咖啡结果')
+  await setSearch('红烧肉')
+  assert(await evaluate(`document.querySelector('.sheet-list').innerText.includes('喻园餐厅')`), '菜名“红烧肉”能定位到喻园餐厅')
+  await setSearch('不存在的地点xyz')
+  assert(await evaluate(`document.querySelector('.state-tip')?.innerText.includes('没找到')`), '无搜索结果有恢复空态')
+  await setSearch('')
+
+  await click('.filter-button')
+  await waitFor(`document.querySelector('.tag-panel')`)
+  await evaluate(`(() => { const button = [...document.querySelectorAll('.tag-options button')].find((el) => el.textContent.includes('面食好吃')); if (!button) throw new Error('标签不存在'); button.click(); })()`)
+  await sleep(200)
+  const tagResults = await evaluate(`document.querySelector('.sheet-list').innerText`)
+  assert(tagResults.includes('集贤楼'), `标签筛选定位到集贤楼（当前结果：${tagResults.slice(0, 80)}）`)
+  await evaluate(`document.querySelector('.tag-options button.active')?.click()`)
+  await click('.filter-button')
+
+  await setSearch('喻园')
+  await click('.pcard-open')
+  await waitFor(`document.querySelector('.detail')`)
+  await waitFor(`document.querySelectorAll('.dish-row').length >= 3`)
+  assert(true, '食堂详情展示至少三道菜')
+  await screenshot('mobile-canteen-detail')
+  await evaluate(`([...document.querySelectorAll('.dish-filters button')].find((el) => el.textContent.includes('10 元以内')))?.click()`)
+  assert(await evaluate(`[...document.querySelectorAll('.dish-price')].every((el) => Number(el.textContent.replace('¥','')) <= 10)`), '菜品 10 元以内筛选生效')
+  await click('.detail-nav button')
+  await setSearch('')
+
+  await click('.fab')
+  await waitFor(`document.querySelector('.meal-result')`)
+  const firstDish = await evaluate(`document.querySelector('.result-main h3').textContent`)
+  await click('.result-actions .again')
+  const secondDish = await evaluate(`document.querySelector('.result-main h3').textContent`)
+  assert(firstDish !== secondDish, '“换一个”避免立即重复')
+  await evaluate(`([...document.querySelectorAll('.constraint-row button')].find((el) => el.textContent.includes('¥10 内')))?.click()`)
+  await sleep(200)
+  assert(await evaluate(`Number(document.querySelector('.result-main strong').textContent.replace('¥','')) <= 10`), '随机推荐预算约束生效')
+  await screenshot('mobile-meal')
+  await click('.result-actions .go')
+  await waitFor(`document.querySelector('.route-summary')`, 10000)
+  assert(await evaluate(`document.querySelector('.route-summary').innerText.includes('分钟')`), '导航显示预计步行时间')
+  assert(await evaluate(`document.querySelector('.route-summary').innerText.includes('示意路线')`), '无 Key 路线明确标注示意模式')
+  await screenshot('mobile-navigation')
+  await click('.navigation-top button')
+
+  // 桌面布局与搜索复验。
+  await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 960, deviceScaleFactor: 1, mobile: false })
+  await send('Page.navigate', { url: baseUrl })
+  await waitFor(`document.querySelectorAll('.pcard').length > 0`, 12000)
+  await sleep(400)
+  const sheetWidth = await evaluate(`document.querySelector('.sheet').getBoundingClientRect().width`)
+  assert(sheetWidth >= 390 && sheetWidth <= 405, '桌面端显示固定宽度探索面板')
+  await screenshot('desktop-home')
+  await setSearch('茶百道')
+  assert(await evaluate(`document.querySelector('.sheet-list').innerText.includes('茶百道')`), '桌面端搜索交互正常')
+
+  assert(browserErrors.length === 0, `浏览器无未捕获脚本异常${browserErrors.length ? `：${browserErrors.join('\n')}` : ''}`)
+  await writeFile(join(outputDir, 'smoke-result.json'), JSON.stringify({ ok: true, baseUrl, checks: 'mobile + desktop main flow', browserErrors }, null, 2))
+  console.log(`\n冒烟测试通过，截图与结果位于 ${outputDir}`)
+} catch (error) {
+  try { if (socket?.readyState === WebSocket.OPEN) await screenshot('failure') } catch { /* 保留原始错误 */ }
+  await writeFile(join(outputDir, 'smoke-result.json'), JSON.stringify({ ok: false, error: String(error), browserErrors }, null, 2))
+  throw error
+} finally {
+  if (socket) socket.close()
+  chrome.kill()
+  if (server) await new Promise((resolveClose) => server.close(resolveClose))
+}
