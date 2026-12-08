@@ -49,6 +49,9 @@ const viewportIds = ref<string[]>([])
 const viewportReady = ref(false)
 const vh = ref(1080)
 const sheetH = ref(420)
+/** 抽屉当前档位：全屏时顶部搜索栏要让位，否则把手被盖住、抽屉拉不回来 */
+const sheetSnap = ref<'mini' | 'half' | 'full'>('half')
+const sheetFull = computed(() => sheetSnap.value === 'full')
 const isDesktop = ref(false)
 const activeId = ref<string | null>(null)
 
@@ -330,7 +333,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <main class="home" :class="{ 'is-navigating': navigationPlace }">
+  <main class="home" :class="{ 'is-navigating': navigationPlace, 'is-sheet-full': sheetFull }">
     <CampusMap
       ref="mapRef"
       :places="mapPlaces"
@@ -401,7 +404,7 @@ onBeforeUnmount(() => {
         <AppIcon name="crosshair" :size="20" :class="{ spinning: locating }" />
       </button>
 
-      <Sheet ref="sheetRef" :title="sheetTitle" :subtitle="sheetSubtitle" @height="onSheetHeight">
+      <Sheet ref="sheetRef" :title="sheetTitle" :subtitle="sheetSubtitle" @height="onSheetHeight" @snap="sheetSnap = $event">
         <div v-if="loading && !places.length" class="card-skeletons" aria-label="正在加载地点">
           <div v-for="index in 3" :key="index" class="card-skeleton"><i></i><span><b></b><b></b><b></b></span></div>
         </div>
@@ -475,7 +478,9 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .home { position: relative; height: 100%; overflow: hidden; background: var(--color-paper); }
-.home-top { position: absolute; top: 0; left: 0; right: 0; z-index: 40; padding: max(12px,env(safe-area-inset-top)) 14px 10px; display: flex; flex-direction: column; gap: 10px; background: linear-gradient(to bottom,rgba(247,244,237,.98) 75%,rgba(247,244,237,0)); }
+.home-top { position: absolute; top: 0; left: 0; right: 0; z-index: 40; padding: max(12px,env(safe-area-inset-top)) 14px 10px; display: flex; flex-direction: column; gap: 10px; background: linear-gradient(to bottom,rgba(247,244,237,.98) 75%,rgba(247,244,237,0)); transition: opacity .22s var(--ease-out); }
+/* 抽屉展开到全屏时要让出把手，否则顶部栏会把拖动区域吃掉 */
+.is-sheet-full .home-top { opacity: 0; pointer-events: none; }
 .brand { height: 31px; display: flex; align-items: center; gap: 9px; }
 .brand-seal { width: 30px; height: 30px; border-radius: 8px 8px 8px 2px; display: grid; place-items: center; background: var(--color-primary); color: #fff; font-family: var(--font-serif); font-size: 16px; box-shadow: inset 0 0 0 2px rgba(255,255,255,.18); }
 .brand > div { display: flex; flex-direction: column; }

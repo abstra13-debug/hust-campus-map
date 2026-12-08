@@ -18,6 +18,8 @@ const mini = computed(() => panelH.value < 130)
 const rootStyle = computed(() => ({ '--ph': `${panelH.value}px` }) as Record<string, string>)
 let vh = 1080
 let levels = { mini: 76, half: 420, full: 1080 }
+/** 是否处于全屏档：全屏时顶部栏淡出，保证把手永远可拖 */
+const atFull = computed(() => panelH.value >= levels.full - 2)
 let currentSnap: 'mini' | 'half' | 'full' = 'half'
 
 function measure() {
@@ -119,7 +121,7 @@ onBeforeUnmount(() => window.removeEventListener('resize', measure))
   <section
     ref="rootEl"
     class="sheet"
-    :class="{ 'sheet--dragging': dragging, 'sheet--mini': mini }"
+    :class="{ 'sheet--dragging': dragging, 'sheet--mini': mini, 'sheet--full': atFull }"
     :style="rootStyle"
     aria-label="地点列表"
     @pointermove="onMove"
@@ -147,7 +149,8 @@ onBeforeUnmount(() => window.removeEventListener('resize', measure))
 .sheet {
   position: absolute;
   inset: 0 0 0;
-  z-index: 30;
+  /* 必须高于 .home-top(40)：全屏档时把手不能被顶部搜索栏盖住，否则抽屉卡死无法拉回 */
+  z-index: 46;
   height: 100%;
   background: var(--color-surface);
   border: 1px solid rgba(101, 78, 51, 0.08);
@@ -168,6 +171,8 @@ onBeforeUnmount(() => window.removeEventListener('resize', measure))
 }
 .sheet--dragging { transition: none; }
 .sheet-drag { flex: none; touch-action: none; user-select: none; cursor: grab; }
+/* 全屏档：避开刘海/状态栏，把手仍然露在最上面 */
+.sheet--full .sheet-drag { padding-top: max(4px, env(safe-area-inset-top)); }
 .sheet-drag:active { cursor: grabbing; }
 .sheet-grab { padding: 9px 0 3px; display: flex; justify-content: center; }
 .sheet-grab span { width: 38px; height: 4px; border-radius: 4px; background: #d9d3c9; }
