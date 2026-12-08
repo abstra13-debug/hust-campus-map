@@ -59,9 +59,16 @@ function measure() {
   vh.value = window.innerHeight || 1080
   isDesktop.value = window.matchMedia('(min-width: 960px)').matches
 }
+/** 记住最近一次「地图真正露出来」时的面板高度：列表全屏时沿用它，避免列表瞬间变空（交互规格 §4 规则 7） */
+const lastSheetH = ref(Math.round(vh.value * 0.55))
+watch(sheetH, (px) => {
+  if (px > 130 && px < vh.value - 200) lastSheetH.value = px
+})
 const visibleMapHeight = computed(() => {
   if (navigationPlace.value || isDesktop.value) return vh.value
-  return Math.max(180, vh.value - sheetH.value)
+  // 面板接近全屏时地图其实已经看不见了，沿用上一次分屏时的可见高度，列表才不会突然空掉
+  const effectiveSheet = sheetH.value >= vh.value - 200 ? lastSheetH.value : sheetH.value
+  return Math.max(180, vh.value - effectiveSheet)
 })
 function onSheetHeight(px: number) {
   sheetH.value = px
