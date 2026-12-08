@@ -1,42 +1,76 @@
 # 实现说明
 
-## 目录
-
-- `frontend/`：前端。地图、页面、交互。
-- `backend/`：后端。数据、接口、对接冰岩开放平台。
-
 ## 技术栈
 
-- 前端：Vue 3 + TypeScript + Vite（目录 `src/frontend`）
-- 地图 SDK：高德 JS API 2.0（待接入；坐标用 GCJ-02，采集和画标记必须是同一套）
-- 后端：（待定，第 1 天确认后填写）
+- 前端：Vue 3、TypeScript、Vite，无额外运行时组件库
+- 地图：高德 JS API 2.0；无 Key 时使用同一组件内的 SVG 校园示意图
+- 数据：默认读取 `frontend/src/mock/*.json`，通过 `VITE_USE_MOCK=false` 切换团队接口
+- 坐标：地点与路线统一使用 GCJ-02，数组格式为 `[lng, lat]`
+- 后端：待实现，开发代理目标为 `http://localhost:3000`
 
-### 启动前端
+## 启动与检查
 
+```powershell
+cd frontend
+pnpm install
+pnpm dev
+pnpm typecheck
+pnpm build
+
+# 可选：用本机 Chrome 自动验收 dist 的移动/桌面主线
+pnpm test:smoke
 ```
-cd src/frontend
-pnpm install          # 或 npm install
-copy .env.example .env   # 在 src/frontend 目录里复制，填 VITE_AMAP_KEY 等
-pnpm dev              # 打开 http://localhost:5173
+
+不创建 `.env` 也能启动。需要真实地图时复制 `frontend/.env.example` 为 `frontend/.env`，填写高德 Key 和安全密钥后重启。
+
+## 前端模块
+
+```text
+frontend/src/
+├── api/              # 统一响应拆包、地点与菜品接口、mock 切换
+├── components/       # 抽屉、卡片、详情、随机推荐、导航和图标
+├── map/              # 高德 SDK、示意地图、标记、定位和路线；SDK 不泄漏到页面
+├── mock/             # 与团队接口外壳一致的本地演示数据
+├── styles/           # 设计 token 与全局/注入 DOM 样式
+├── types/            # snake_case 数据契约
+├── utils/            # 搜索防抖、距离、时间、推荐算法与前端细分类
+└── views/MapHome.vue # 页面状态与主线串联
 ```
 
-- `.env` 里 `VITE_USE_MOCK=true` 时用本地假数据（`src/mock/*.json`），不依赖后端
-- `/api` 请求由 vite 代理到 `http://localhost:3000`，跨域问题在开发期不会出现
-- 高德地图需要在 `.env` 填 `VITE_AMAP_KEY` 和 `VITE_AMAP_SECURITY_CODE`，否则地图区显示占位图
+### 地图与三图层
 
-## 各模块
+`map/CampusMap.vue` 是页面唯一地图入口，`map/amap.ts` 负责 SDK 生命周期、视野、标记、定位与 Walking 路线。食堂、咖啡饮品、打卡点可多维度筛选；标记和卡片共享 `activeId`，点地图空白只取消选中，不重置搜索或抽屉。
 
-开发过程中补充，每个模块写清楚怎么实现的、踩了什么坑：
+类别计数使用当前地图视野，视野停止变化后防抖更新。桌面端为左侧探索面板；移动端为 76px / 45% / 100% 三档抽屉，标题行支持拖动、惯性吸附与轻点收起。
 
-- 地图与图层（可缩放、可拖动）
-- 食堂特色菜
-- 步行导航
-- 今天吃什么
-- 校园活动图层（对接冰岩开放平台的公开接口）
-- AI 找地点助手
-- 点评、评分与收藏
+### 搜索与筛选
 
-## 数据从哪来
+输入经 300ms 防抖后在本地匹配地点名、简介、标签、细分类与菜名，不额外请求接口。类别和标签可组合使用。搜索完全无结果时列表显示空态，底图保留标记，方便调整关键词。
 
-- 地点、食堂、菜品：人工采集，存成 JSON 文件。
-- 活动：调冰岩开放平台的热点接口（`GET /v1/hot/posts`），后端缓存。
+### 食堂特色菜
+
+首页并行取得食堂菜品；卡片展示至多三道招牌菜。点击菜名进入详情并滚动到对应菜品。食堂详情支持全部、招牌菜、10 元以内三种筛选。菜品接口失败不会阻断地点和地图。
+
+### 今天吃什么
+
+`utils/meal.ts` 从既有菜品字段派生面食/米饭/小吃，不修改团队接口。支持预算、种类和招牌约束。候选充足时避免立即重复，并阻止同一结果连续出现三次；候选为空时提供清空条件的恢复入口。
+
+### 定位与步行导航
+
+定位只在用户点击后请求，失败不白屏。起点可选我的位置或三个演示起点。配置高德后调用 Walking 并绘制实际路线；无 Key、SDK 或规划失败时返回明确标记的示意路线，按直线距离和步行速度估算时间。重新规划使用请求序号避免旧响应覆盖新路线。
+
+## 接口约定
+
+- `GET /api/places`
+- `GET /api/places/:id`
+- `GET /api/canteens/:id/dishes`
+- 响应外壳：`{ code, message, data }`，只有 `code === 0` 视为成功
+- 地点与菜品字段保持团队规定的 `snake_case`，不做驼峰转换
+- 时间字符串使用 `parseTime()` 将空格替换为 `T`，兼容 iOS Safari
+
+## 已知边界
+
+- mock 坐标和营业信息为演示数据，正式发布前必须核验。
+- 无 Key 的示意图和路线只用于开发/答辩降级，不能当作真实地理导航。
+- 高德 Key 的域名白名单、实际步行道路与定位精度仍需在真机上验证。
+- 活动、AI 助手、点评与收藏属于后续加分阶段，本次未加入主线。
