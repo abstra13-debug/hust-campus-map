@@ -67,19 +67,23 @@ watch(sheetH, (px) => {
 const visibleMapHeight = computed(() => {
   if (navigationPlace.value || isDesktop.value) return vh.value
   // 面板接近全屏时地图其实已经看不见了，沿用上一次分屏时的可见高度，列表才不会突然空掉
-  const effectiveSheet = sheetH.value >= vh.value - 200 ? lastSheetH.value : sheetH.value
+  const effectiveSheet = sheetFull.value ? lastSheetH.value : sheetH.value
   return Math.max(180, vh.value - effectiveSheet)
 })
 function onSheetHeight(px: number) {
   sheetH.value = px
 }
+/** 视野内 POI 的快照：全屏列表时地图看不见了，沿用上一次的视野，否则列表会空（交互规格 §4 规则 7） */
+const frozenIds = ref<string[]>([])
 function onViewport(ids: string[]) {
   viewportIds.value = ids
   viewportReady.value = true
+  if (!sheetFull.value) frozenIds.value = ids
 }
 const visiblePool = computed(() => {
   if (!viewportReady.value) return places.value
-  const ids = new Set(viewportIds.value)
+  const atFull = sheetFull.value && frozenIds.value.length > 0
+  const ids = new Set(atFull ? frozenIds.value : viewportIds.value)
   return places.value.filter((place) => ids.has(place.id))
 })
 
