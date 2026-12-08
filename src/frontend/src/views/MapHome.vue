@@ -1,570 +1,563 @@
 <script setup lang="ts">
-/**
- * 首页地图（阶段 0 主视图）。
- *
- * 已实现（对应阶段 0 完成标志）：
- *   · 地图能缩放拖动，限制在校园范围，缩放到上下限会停住
- *   · 12 个标记落在校园里，点击可选中（卡片 + 标记联动高亮）
- *   · 上滑面板三档吸附（收起 72 / 半屏 45% / 全屏 100%）
- *   · 类别行按「视野内数量」降序，moveend/缩放/面板停靠后自动重算（防抖 150ms）
- *   · 高德 Key 没配或脚本加载失败时不白屏，地图区显示占位提示
- *
- * 明确不做（防止做超，见交互规格 §7）：搜索面板（阶段 1）、定位（阶段 1）、
- * 招牌菜（阶段 2）、步行导航（阶段 3）、今天吃什么（阶段 4）。
- */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import type { CSSProperties } from 'vue'
 import Sheet from '../components/Sheet.vue'
 import PlaceCard from '../components/PlaceCard.vue'
-import { getPlaces } from '../api/places'
-import type { Category, Place } from '../types'
-import { debounce } from '../utils'
-import * as amap from '../map/amap'
+import PlaceDetail from '../components/PlaceDetail.vue'
+import MealPicker from '../components/MealPicker.vue'
+import NavigationPanel from '../components/NavigationPanel.vue'
+import AppIcon from '../components/AppIcon.vue'
+import CampusMap from '../map/CampusMap.vue'
+import type { LngLat, RouteResult } from '../map/amap'
+import { getAllDishes, getPlaces } from '../api/places'
+import type { Category, Dish, NavigationOrigin, Place } from '../types'
+import { debounce, distanceMeters } from '../utils'
+import { subCategory } from '../utils/subCategory'
 
-/* ---------- 数据 ---------- */
+/* ---------- 数据：默认 mock，后端就绪后只切换环境变量 ---------- */
 const places = ref<Place[]>([])
+const dishes = ref<Dish[]>([])
 const loading = ref(true)
-const loadError = ref(false)
+const loadError = ref('')
+const dishError = ref(false)
 
 async function load() {
   loading.value = true
-  loadError.value = false
+  loadError.value = ''
+  dishError.value = false
   try {
-    places.value = await getPlaces()
-  } catch {
-    // 接口失败不白屏：地图保留，列表给出重试入口（交互规格 §6）
-    loadError.value = true
+    const result = await getPlaces()
+    places.value = result
+    try {
+      dishes.value = await getAllDishes(result.filter((place) => place.category === 'canteen').map((place) => place.id))
+    } catch {
+      // 菜品失败不影响地图和地点主线。
+      dishError.value = true
+    }
+  } catch (error) {
+    loadError.value = error instanceof Error ? error.message : '数据没拿到，请稍后重试'
   } finally {
     loading.value = false
   }
 }
 
-/* ---------- 地图 ---------- */
-const mapOk = ref(false)
-/** no-key = 没配 Key；load-failed = 脚本没加载出来 */
-const mapMsg = ref<'' | 'no-key' | 'load-failed'>('')
-const mapEl = ref<HTMLElement | null>(null)
-
-async function setupMap() {
-  if (!mapEl.value || mapOk.value) return
-  if (!amap.isAmapConfigured()) {
-    mapMsg.value = 'no-key'
-    return
-  }
-  try {
-    await amap.initMap(mapEl.value)
-    // 视野变化 → 重算类别计数；防抖 150ms（交互规格 §10.3）
-    amap.onViewportChanged(debounce(() => { tick.value++ }, 150))
-    mapOk.value = true
-    tick.value++
-  } catch {
-    mapMsg.value = 'load-failed'
-  }
-}
-
-/* ---------- 窗口 / 面板尺寸 ---------- */
+/* ---------- 地图、窗口和底部抽屉 ---------- */
+const mapRef = ref<InstanceType<typeof CampusMap> | null>(null)
+const sheetRef = ref<InstanceType<typeof Sheet> | null>(null)
+const mapMode = ref<'amap' | 'fallback'>('fallback')
+const viewportIds = ref<string[]>([])
+const viewportReady = ref(false)
 const vh = ref(1080)
 const sheetH = ref(420)
-/** 「视野内」计数的口径高度：列表全屏时沿用最近一次半屏的值，避免列表突然变空（§4 规则 7） */
-let countH = 0
-const tick = ref(0)
+const isDesktop = ref(false)
+const activeId = ref<string | null>(null)
 
-function measureVh() {
+function measure() {
   vh.value = window.innerHeight || 1080
-  if (!countH) countH = Math.round(vh.value * 0.55)
+  isDesktop.value = window.matchMedia('(min-width: 960px)').matches
 }
-function onResize() {
-  measureVh()
-  tick.value++
-}
-
+const visibleMapHeight = computed(() => {
+  if (navigationPlace.value || isDesktop.value) return vh.value
+  return Math.max(180, vh.value - sheetH.value)
+})
 function onSheetHeight(px: number) {
   sheetH.value = px
-  if (px < vh.value - 90) countH = vh.value - px
-  tick.value++
 }
+function onViewport(ids: string[]) {
+  viewportIds.value = ids
+  viewportReady.value = true
+}
+const visiblePool = computed(() => {
+  if (!viewportReady.value) return places.value
+  const ids = new Set(viewportIds.value)
+  return places.value.filter((place) => ids.has(place.id))
+})
 
-/* ---------- 类别行：视野内计数 + 排序 ---------- */
+/* ---------- 搜索、类别和标签筛选 ---------- */
 const activeCat = ref<'all' | Category>('all')
-const activeId = ref<string | null>(null)
+const activeTag = ref('')
+const queryInput = ref('')
+const query = ref('')
+const filtersOpen = ref(false)
+const searchEl = ref<HTMLInputElement | null>(null)
+const updateQuery = debounce((value: string) => { query.value = value.trim() }, 300)
+watch(queryInput, (value) => updateQuery(value))
 
 const CAT_META: Array<{ key: Category; label: string; color: string }> = [
   { key: 'canteen', label: '食堂', color: 'var(--color-canteen)' },
-  { key: 'cafe', label: '咖啡', color: 'var(--color-cafe)' },
+  { key: 'cafe', label: '咖啡饮品', color: 'var(--color-cafe)' },
   { key: 'spot', label: '打卡点', color: 'var(--color-spot)' },
 ]
-
-const visiblePool = computed(() => {
-  tick.value // 依赖：地图移动 / 面板高度变化 → 重新计算
-  if (!mapOk.value) return places.value
-  return amap.visiblePlaces(places.value, countH || Math.max(0, vh.value - sheetH.value))
-})
-
 const chipList = computed(() => {
   const counts: Record<Category, number> = { cafe: 0, canteen: 0, spot: 0 }
-  for (const p of visiblePool.value) counts[p.category]++
-
-  // 数量为 0 的不显示（选中的除外，半透明显示）；其余按数量降序（§10.3）
-  const rows = CAT_META.map((m) => ({ ...m, count: counts[m.key] })).filter(
-    (r) => r.count > 0 || r.key === activeCat.value,
-  )
-  rows.sort((a, b) => b.count - a.count)
-
+  for (const place of visiblePool.value) counts[place.category]++
+  const rows = CAT_META.map((meta) => ({ ...meta, count: counts[meta.key] }))
+    .filter((row) => row.count > 0 || row.key === activeCat.value)
+    .sort((a, b) => b.count - a.count)
   const list: Array<{ key: 'all' | Category; label: string; color: string; count: number }> = [
     { key: 'all', label: '全部', color: 'var(--color-ink-3)', count: visiblePool.value.length },
   ]
-  // 选中的类别固定在「全部」后面，不参与重排（§10.3 规则 3）
   if (activeCat.value !== 'all') {
-    const sel = rows.find((r) => r.key === activeCat.value)
-    if (sel) list.push(sel)
+    const selected = rows.find((row) => row.key === activeCat.value)
+    if (selected) list.push(selected)
   }
-  for (const r of rows) {
-    if (r.key !== activeCat.value) list.push(r)
-  }
+  for (const row of rows) if (row.key !== activeCat.value) list.push(row)
   return list
 })
+const allTags = computed(() => {
+  const counts = new Map<string, number>()
+  for (const place of places.value) {
+    for (const tag of place.tags ?? []) counts.set(tag, (counts.get(tag) ?? 0) + 1)
+  }
+  return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh')).slice(0, 10).map(([tag]) => tag)
+})
+const hasAdvancedFilter = computed(() => Boolean(activeTag.value))
+
+function matchesFilters(place: Place): boolean {
+  if (activeCat.value !== 'all' && place.category !== activeCat.value) return false
+  if (activeTag.value && !(place.tags ?? []).includes(activeTag.value)) return false
+  const keyword = query.value.toLocaleLowerCase()
+  if (!keyword) return true
+  const dishNames = dishes.value.filter((dish) => dish.canteen_id === place.id).map((dish) => dish.name).join(' ')
+  const haystack = [place.name, place.intro, place.hours, subCategory(place), ...(place.tags ?? []), dishNames]
+    .filter(Boolean).join(' ').toLocaleLowerCase()
+  return haystack.includes(keyword)
+}
+const filteredAll = computed(() => places.value.filter(matchesFilters))
+const mapPlaces = computed(() => {
+  // 搜索无结果时保留底图标记，避免用户误以为数据消失（交互规格 §6）。
+  if (query.value && !filteredAll.value.length) return places.value
+  return filteredAll.value
+})
+const listPlaces = computed(() => {
+  const result = visiblePool.value.filter(matchesFilters)
+  return [...result].sort((a, b) => {
+    if (userLocation.value) {
+      const aDistance = distanceMeters(userLocation.value[1], userLocation.value[0], a.lat, a.lng)
+      const bDistance = distanceMeters(userLocation.value[1], userLocation.value[0], b.lat, b.lng)
+      return aDistance - bDistance
+    }
+    const order: Record<Category, number> = { canteen: 0, cafe: 1, spot: 2 }
+    return order[a.category] - order[b.category] || a.name.localeCompare(b.name, 'zh')
+  })
+})
+const sheetTitle = computed(() => query.value ? '搜索结果' : activeTag.value || '附近')
+const sheetSubtitle = computed(() => `${listPlaces.value.length} 个结果`)
 
 function setCat(key: 'all' | Category) {
   activeCat.value = key
-  // 选中的地点不属于当前类别时取消选中
   if (activeId.value) {
-    const a = places.value.find((p) => p.id === activeId.value)
-    if (a && key !== 'all' && a.category !== key) activeId.value = null
+    const selected = places.value.find((place) => place.id === activeId.value)
+    if (selected && key !== 'all' && selected.category !== key) activeId.value = null
+  }
+}
+function clearFilters() {
+  activeCat.value = 'all'
+  activeTag.value = ''
+  queryInput.value = ''
+  updateQuery.cancel()
+  query.value = ''
+}
+function onSearchFocus() {
+  if (!isDesktop.value && sheetH.value < 130) sheetRef.value?.snapTo('half')
+}
+function clearSearch() {
+  queryInput.value = ''
+  updateQuery.cancel()
+  query.value = ''
+  searchEl.value?.focus()
+}
+
+/* ---------- 选中与详情 ---------- */
+const detailPlaceId = ref<string | null>(null)
+const detailDishId = ref<string | null>(null)
+const detailPlace = computed(() => places.value.find((place) => place.id === detailPlaceId.value) ?? null)
+const navigationPlaceId = ref<string | null>(null)
+const navigationPlace = computed(() => places.value.find((place) => place.id === navigationPlaceId.value) ?? null)
+
+function selectPlace(id: string) {
+  if (navigationPlace.value) return
+  activeId.value = id
+  if (!isDesktop.value && sheetH.value < 130) sheetRef.value?.snapTo('half')
+  const place = places.value.find((item) => item.id === id)
+  if (place) mapRef.value?.panToPlace(place)
+  nextTick(() => {
+    document.querySelector(`[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+  })
+}
+function openDetail(id: string, dishId: string | null = null) {
+  activeId.value = id
+  detailDishId.value = dishId
+  detailPlaceId.value = id
+}
+function closeDetail() {
+  detailPlaceId.value = null
+  detailDishId.value = null
+}
+function dishesFor(placeId: string) {
+  return dishes.value.filter((dish) => dish.canteen_id === placeId)
+}
+function distanceFor(place: Place) {
+  if (!userLocation.value) return null
+  return distanceMeters(userLocation.value[1], userLocation.value[0], place.lat, place.lng)
+}
+
+/* ---------- 定位 ---------- */
+const userLocation = ref<LngLat | null>(null)
+const locating = ref(false)
+async function locate() {
+  if (locating.value || !mapRef.value) return
+  locating.value = true
+  try {
+    userLocation.value = await mapRef.value.locate()
+    showToast('已找到你的位置，附近距离已更新')
+  } catch {
+    showToast('定位不可用，可在导航中手动选择起点')
+  } finally {
+    locating.value = false
   }
 }
 
-/* ---------- 列表 ---------- */
-const CAT_ORDER: Record<Category, number> = { canteen: 0, cafe: 1, spot: 2 }
-
-const listPlaces = computed(() => {
-  const pool = visiblePool.value
-  const filtered =
-    activeCat.value === 'all' ? pool : pool.filter((p) => p.category === activeCat.value)
-  // 没定位权限拿不到距离：先按「类别 + 名称」排（交互规格 §9 待定项的默认口径）
-  return [...filtered].sort(
-    (a, b) =>
-      CAT_ORDER[a.category] - CAT_ORDER[b.category] ||
-      a.name.localeCompare(b.name, 'zh'),
-  )
-})
-
-const sheetSubtitle = computed(
-  () =>
-    `${listPlaces.value.length} 个结果 · ${sheetH.value < 130 ? '上滑展开' : '下拉收起'}`,
-)
-
-const sheetRef = ref<InstanceType<typeof Sheet> | null>(null)
-
-function selectPlace(id: string) {
-  activeId.value = id
-  // 面板在收起态时点标记 → 自动升到半屏（交互规格 §4 规则 8）
-  if (sheetH.value < 130) sheetRef.value?.snapTo('half')
-  const p = places.value.find((x) => x.id === id)
-  if (p && mapOk.value) amap.panToPlace(p)
-  nextTick(() => {
-    const card = document.querySelector(`[data-id="${CSS.escape(id)}"]`)
-    card?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
-  })
+/* ---------- 今天吃什么 ---------- */
+const mealOpen = ref(false)
+const mealHistory = ref<string[]>([])
+function recordMeal(dishId: string) {
+  mealHistory.value.push(dishId)
+  if (mealHistory.value.length > 20) mealHistory.value.shift()
 }
 
-/* ---------- 标记渲染：筛选/选中变化时整体重建 ---------- */
-watch([places, activeCat, activeId, mapOk], () => {
-  if (!mapOk.value) return
-  const pool =
-    activeCat.value === 'all'
-      ? places.value
-      : places.value.filter((p) => p.category === activeCat.value)
-  amap.renderMarkers(pool, {
-    activeId: activeId.value,
-    onSelect: (id) => {
-      if (id !== activeId.value) selectPlace(id)
-    },
-  })
-})
+/* ---------- 步行导航 ---------- */
+const route = ref<RouteResult | null>(null)
+const routeLoading = ref(false)
+const routeError = ref('')
+const origin = ref<NavigationOrigin>('south-gate')
+let routeRequest = 0
+const MANUAL_ORIGINS: Record<Exclude<NavigationOrigin, 'location'>, LngLat> = {
+  'south-gate': [114.4139, 30.5063],
+  'east-gate': [114.4192, 30.513],
+  library: [114.41128, 30.51392],
+}
 
-/* ---------- 占位交互 ---------- */
+async function startNavigation(place: Place) {
+  closeDetail()
+  mealOpen.value = false
+  navigationPlaceId.value = place.id
+  activeId.value = place.id
+  origin.value = userLocation.value ? 'location' : 'south-gate'
+  route.value = null
+  await nextTick()
+  await planRoute()
+}
+
+async function planRoute() {
+  if (!navigationPlace.value || !mapRef.value) return
+  const requestId = ++routeRequest
+  routeLoading.value = true
+  routeError.value = ''
+  route.value = null
+  let start: LngLat
+  try {
+    if (origin.value === 'location') {
+      if (!userLocation.value) {
+        locating.value = true
+        try {
+          userLocation.value = await mapRef.value.locate()
+        } catch {
+          origin.value = 'south-gate'
+          showToast('未获得定位，已用南一门作为演示起点')
+        } finally {
+          locating.value = false
+        }
+      }
+    }
+    start = origin.value === 'location'
+      ? userLocation.value ?? MANUAL_ORIGINS['south-gate']
+      : MANUAL_ORIGINS[origin.value]
+    if (origin.value === 'location' && !userLocation.value) start = MANUAL_ORIGINS['south-gate']
+    const destination = navigationPlace.value
+    if (!destination || requestId !== routeRequest) return
+    const result = await mapRef.value.planRoute(start, [destination.lng, destination.lat])
+    if (requestId === routeRequest) route.value = result
+  } catch (error) {
+    if (requestId === routeRequest) routeError.value = error instanceof Error ? error.message : '路线规划失败，请重试'
+  } finally {
+    if (requestId === routeRequest) routeLoading.value = false
+  }
+}
+function changeOrigin(value: NavigationOrigin) {
+  origin.value = value
+  planRoute()
+}
+function relocateRoute() {
+  origin.value = 'location'
+  userLocation.value = null
+  planRoute()
+}
+function closeNavigation() {
+  routeRequest++
+  navigationPlaceId.value = null
+  route.value = null
+  routeLoading.value = false
+  mapRef.value?.clearRoute()
+  nextTick(() => sheetRef.value?.snapTo('half'))
+}
+
+/* ---------- 轻提示与生命周期 ---------- */
 const toast = ref('')
 let toastTimer: number | undefined
-function showToast(msg: string) {
-  toast.value = msg
+function showToast(message: string) {
+  toast.value = message
   window.clearTimeout(toastTimer)
-  toastTimer = window.setTimeout(() => {
-    toast.value = ''
-  }, 1800)
+  toastTimer = window.setTimeout(() => { toast.value = '' }, 2400)
 }
+const floatStyle = computed<CSSProperties>(() => ({
+  bottom: `${Math.min(sheetH.value, vh.value) + 14}px`,
+  opacity: sheetH.value < vh.value - 90 ? '1' : '0',
+  pointerEvents: sheetH.value < vh.value - 90 ? 'auto' : 'none',
+}))
 
-/* ---------- 浮动按钮跟随面板高度（§10.4） ---------- */
-const floatStyle = computed(() => {
-  const bottom = Math.min(sheetH.value, vh.value) + 14
-  const show = sheetH.value < vh.value - 90
-  return {
-    bottom: `${bottom}px`,
-    opacity: show ? '1' : '0',
-    pointerEvents: show ? 'auto' : 'none',
-  } as Record<string, string>
-})
-
-/* ---------- 生命周期 ---------- */
-onMounted(async () => {
-  measureVh()
-  window.addEventListener('resize', onResize)
+onMounted(() => {
+  measure()
+  window.addEventListener('resize', measure)
   load()
-  await nextTick()
-  setupMap()
 })
 onBeforeUnmount(() => {
-  window.removeEventListener('resize', onResize)
-  amap.destroyMap()
+  routeRequest++
+  updateQuery.cancel()
+  window.clearTimeout(toastTimer)
+  window.removeEventListener('resize', measure)
 })
 </script>
 
 <template>
-  <div class="home">
-    <!-- 地图：Key 就绪后才挂高德实例 -->
-    <div v-show="mapOk" ref="mapEl" class="map-holder" aria-label="校园地图"></div>
+  <main class="home" :class="{ 'is-navigating': navigationPlace }">
+    <CampusMap
+      ref="mapRef"
+      :places="mapPlaces"
+      :count-places="places"
+      :active-id="activeId"
+      :visible-height="visibleMapHeight"
+      :user-location="userLocation"
+      @select="selectPlace"
+      @blank="activeId = null"
+      @viewport="onViewport"
+      @mode="mapMode = $event"
+    />
 
-    <!-- 地图占位层：不白屏，列表照常可用 -->
-    <div v-if="!mapOk" class="map-fallback">
-      <b class="title-serif">地图还没接上</b>
-      <p v-if="mapMsg === 'no-key'">
-        高德 Key 还没配置：把仓库根目录的 <code>.env.example</code> 复制成
-        <code>.env</code>，填入 <code>VITE_AMAP_KEY</code> 和
-        <code>VITE_AMAP_SECURITY_CODE</code>，再重启 <code>pnpm dev</code>。
-      </p>
-      <p v-else>地图脚本没有加载出来，检查网络后刷新页面。下面的列表和面板不受影响。</p>
-    </div>
-
-    <!-- 顶部：品牌 + 搜索位 + 类别行 -->
-    <header class="home-top">
+    <header v-if="!navigationPlace" class="home-top">
       <div class="brand">
-        <span class="brand-seal">科</span>
-        <h1 class="title-serif">校园地图</h1>
-        <span class="brand-sub">主校区</span>
+        <span class="brand-seal">喻</span>
+        <div><h1 class="title-serif">喻园漫游</h1><span>HUST CAMPUS MAP</span></div>
+        <span class="brand-campus"><i></i> 主校区</span>
       </div>
-      <button
-        class="search-bar"
-        type="button"
-        @click="showToast('搜索面板在阶段 1 开放')"
-      >
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <circle cx="11" cy="11" r="7" />
-          <path d="M20 20l-3.5-3.5" />
-        </svg>
-        <span class="search-ph">搜食堂、咖啡、打卡点</span>
-        <i></i>
-        <b>筛选</b>
-      </button>
-      <div class="chips">
+      <div class="search-bar" :class="{ 'has-query': queryInput }">
+        <AppIcon name="search" :size="18" />
+        <input
+          ref="searchEl"
+          v-model="queryInput"
+          type="search"
+          placeholder="搜食堂、咖啡，或一道想吃的菜"
+          aria-label="搜索校园地点和菜品"
+          @focus="onSearchFocus"
+          @keydown.esc="clearSearch"
+        />
+        <button v-if="queryInput" type="button" class="search-clear" aria-label="清空搜索" @click="clearSearch"><AppIcon name="close" :size="14" /></button>
+        <span class="search-divider"></span>
+        <button type="button" class="filter-button" :class="{ active: hasAdvancedFilter }" :aria-expanded="filtersOpen" @click="filtersOpen = !filtersOpen">
+          <AppIcon name="filter" :size="16" /><span>筛选</span><i v-if="hasAdvancedFilter"></i>
+        </button>
+      </div>
+      <div class="chips" aria-label="地点类别">
         <button
-          v-for="c in chipList"
-          :key="c.key"
+          v-for="chip in chipList"
+          :key="chip.key"
           type="button"
           class="chip"
-          :class="{
-            'chip--active': activeCat === c.key,
-            'chip--zero': c.count === 0,
-          }"
-          @click="setCat(c.key)"
+          :class="{ 'chip--active': activeCat === chip.key, 'chip--zero': chip.count === 0 }"
+          @click="setCat(chip.key)"
         >
-          <i class="chip-dot" :style="{ background: c.color }"></i>{{ c.label
-          }}<span class="chip-n">{{ c.count }}</span>
+          <i class="chip-dot" :style="{ background: activeCat === chip.key ? 'currentColor' : chip.color }"></i>
+          {{ chip.label }}<span class="chip-n">{{ chip.count }}</span>
         </button>
+      </div>
+      <div v-if="filtersOpen" class="tag-panel">
+        <div><span>按标签筛选</span><button v-if="activeTag" type="button" @click="activeTag = ''">清除</button></div>
+        <div class="tag-options">
+          <button v-for="tag in allTags" :key="tag" type="button" :class="{ active: activeTag === tag }" @click="activeTag = activeTag === tag ? '' : tag">{{ tag }}</button>
+        </div>
       </div>
     </header>
 
-    <!-- 浮动控件：阶段 4 / 阶段 1 才有真功能，先占位 -->
-    <button
-      class="fab"
-      type="button"
-      :style="floatStyle"
-      @click="showToast('「今天吃什么」在阶段 4 开放')"
-    >
-      今天吃什么
-    </button>
-    <button
-      class="locate"
-      type="button"
-      aria-label="定位"
-      :style="floatStyle"
-      @click="showToast('定位在阶段 1 开放')"
-    >
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-        <circle cx="12" cy="12" r="3.2" />
-        <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
-      </svg>
-    </button>
+    <div v-if="!navigationPlace" class="map-caption">
+      <span class="map-mode"><i :class="{ online: mapMode === 'amap' }"></i>{{ mapMode === 'amap' ? '高德地图' : '校园示意模式' }}</span>
+      <span>在 1037 号森林，发现日常</span>
+    </div>
 
-    <!-- 底部上滑面板 -->
-    <Sheet ref="sheetRef" :subtitle="sheetSubtitle" @height="onSheetHeight">
-      <div v-if="loading" class="state-tip">正在拿数据…</div>
-      <div
-        v-else-if="loadError"
-        class="state-tip state-tip--retry"
-        role="button"
-        @click="load()"
-      >
-        数据没拿到，点这里重试
-      </div>
-      <div v-else-if="!listPlaces.length" class="state-tip">
-        这一片没有 · 拖一下地图，或点「全部」看看其它类别
-      </div>
-      <template v-else>
-        <PlaceCard
-          v-for="p in listPlaces"
-          :key="p.id"
-          :place="p"
-          :active="p.id === activeId"
-          @select="selectPlace"
-        />
-      </template>
-    </Sheet>
+    <template v-if="!navigationPlace">
+      <button class="fab" type="button" :style="floatStyle" @click="mealOpen = true">
+        <AppIcon name="sparkles" :size="18" /><span>今天吃什么</span>
+      </button>
+      <button class="locate" type="button" :style="floatStyle" :disabled="locating" aria-label="定位到我的位置" @click="locate">
+        <AppIcon name="crosshair" :size="20" :class="{ spinning: locating }" />
+      </button>
 
-    <div class="toast" :class="{ 'toast--show': toast }">{{ toast }}</div>
-  </div>
+      <Sheet ref="sheetRef" :title="sheetTitle" :subtitle="sheetSubtitle" @height="onSheetHeight">
+        <div v-if="loading && !places.length" class="card-skeletons" aria-label="正在加载地点">
+          <div v-for="index in 3" :key="index" class="card-skeleton"><i></i><span><b></b><b></b><b></b></span></div>
+        </div>
+        <div v-else-if="loadError && !places.length" class="state-tip">
+          <span class="state-icon"><AppIcon name="info" :size="25" /></span>
+          <h3>这次没拿到校园数据</h3><p>{{ loadError }}</p>
+          <button type="button" @click="load"><AppIcon name="refresh" :size="15" /> 重新加载</button>
+        </div>
+        <div v-else-if="!listPlaces.length" class="state-tip">
+          <span class="state-icon"><AppIcon name="search" :size="25" /></span>
+          <h3>{{ query ? `没找到“${query}”` : '这一片暂时没有结果' }}</h3>
+          <p>{{ query ? '试试“食堂”“咖啡”，或搜一道菜名。' : '拖动地图看看别处，或清除当前筛选。' }}</p>
+          <button type="button" @click="clearFilters"><AppIcon name="refresh" :size="15" /> 清空筛选</button>
+        </div>
+        <template v-else>
+          <div class="list-context"><span>{{ query ? '地点与菜品匹配' : '当前地图视野' }}</span><small>{{ userLocation ? '按距离由近到远' : '上滑卡片，慢慢探索' }}</small></div>
+          <PlaceCard
+            v-for="place in listPlaces"
+            :key="place.id"
+            :place="place"
+            :active="place.id === activeId"
+            :distance="distanceFor(place)"
+            :dishes="dishesFor(place.id)"
+            @select="selectPlace"
+            @detail="openDetail"
+            @dish="openDetail"
+          />
+          <div v-if="dishError" class="dish-warning">部分菜品暂时没拿到，地点浏览不受影响。</div>
+          <div class="list-end"><span></span> 在校园里，总有新发现 <span></span></div>
+        </template>
+      </Sheet>
+    </template>
+
+    <NavigationPanel
+      v-if="navigationPlace"
+      :destination="navigationPlace"
+      :route="route"
+      :loading="routeLoading"
+      :locating="locating"
+      :error="routeError"
+      :origin="origin"
+      @close="closeNavigation"
+      @retry="planRoute"
+      @relocate="relocateRoute"
+      @origin="changeOrigin"
+    />
+
+    <PlaceDetail
+      v-if="detailPlace"
+      :place="detailPlace"
+      :dishes="dishesFor(detailPlace.id)"
+      :distance="distanceFor(detailPlace)"
+      :initial-dish-id="detailDishId"
+      @close="closeDetail"
+      @navigate="startNavigation"
+    />
+
+    <MealPicker
+      v-if="mealOpen"
+      :places="places"
+      :dishes="dishes"
+      :history="mealHistory"
+      @close="mealOpen = false"
+      @picked="recordMeal"
+      @navigate="(placeId) => { const place = places.find((item) => item.id === placeId); if (place) startNavigation(place) }"
+    />
+
+    <div class="toast" :class="{ 'toast--show': toast }" role="status" aria-live="polite">{{ toast }}</div>
+  </main>
 </template>
 
 <style scoped>
-.home {
-  position: relative;
-  height: 100%;
-  overflow: hidden;
-  background: var(--color-paper);
+.home { position: relative; height: 100%; overflow: hidden; background: var(--color-paper); }
+.home-top { position: absolute; top: 0; left: 0; right: 0; z-index: 40; padding: max(12px,env(safe-area-inset-top)) 14px 10px; display: flex; flex-direction: column; gap: 10px; background: linear-gradient(to bottom,rgba(247,244,237,.98) 75%,rgba(247,244,237,0)); }
+.brand { height: 31px; display: flex; align-items: center; gap: 9px; }
+.brand-seal { width: 30px; height: 30px; border-radius: 8px 8px 8px 2px; display: grid; place-items: center; background: var(--color-primary); color: #fff; font-family: var(--font-serif); font-size: 16px; box-shadow: inset 0 0 0 2px rgba(255,255,255,.18); }
+.brand > div { display: flex; flex-direction: column; }
+.brand h1 { margin: 0; font-size: 17px; line-height: 1.15; letter-spacing: 1.5px; }
+.brand > div > span { margin-top: 3px; color: var(--color-ink-3); font-family: Georgia,serif; font-size: 6.5px; letter-spacing: 1.65px; }
+.brand-campus { margin-left: auto; display: flex; align-items: center; gap: 5px; color: var(--color-ink-2); font-size: 10px; }
+.brand-campus i { width: 5px; height: 5px; border-radius: 50%; background: var(--color-spot); box-shadow: 0 0 0 3px rgba(47,93,80,.1); }
+.search-bar { height: 45px; display: flex; align-items: center; gap: 9px; padding: 0 11px 0 14px; border: 1px solid rgba(117,97,72,.15); border-radius: 14px; background: rgba(255,255,255,.96); box-shadow: 0 6px 20px rgba(70,55,35,.08); color: var(--color-ink-3); }
+.search-bar:focus-within { border-color: rgba(158,42,43,.5); box-shadow: 0 0 0 3px rgba(158,42,43,.07); }
+.search-bar input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent; color: var(--color-ink); font-size: 12px; }
+.search-bar input::placeholder { color: #9c958b; }
+.search-bar input::-webkit-search-cancel-button { display: none; }
+.search-clear { width: 25px; height: 30px; display: grid; place-items: center; border-radius: 50%; background: var(--color-paper); color: var(--color-ink-2); cursor: pointer; }
+.search-divider { width: 1px; height: 17px; background: var(--color-line); }
+.filter-button { position: relative; height: 38px; display: flex; align-items: center; gap: 4px; color: var(--color-primary); font-size: 11px; cursor: pointer; }
+.filter-button i { position: absolute; top: 4px; right: -3px; width: 5px; height: 5px; border-radius: 50%; background: var(--color-primary); }
+.chips { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: none; }
+.chips::-webkit-scrollbar { display: none; }
+.chip { flex: none; height: 27px; padding: 0 10px; display: flex; align-items: center; gap: 5px; border: 1px solid rgba(117,97,72,.14); border-radius: 999px; background: rgba(255,255,255,.94); color: var(--color-ink-2); font-size: 10.5px; cursor: pointer; transition: background var(--dur-fast),color var(--dur-fast),border-color var(--dur-fast); }
+.chip-dot { width: 5px; height: 5px; border-radius: 50%; }
+.chip-n { color: var(--color-ink-3); font-size: 9px; font-variant-numeric: tabular-nums; }
+.chip--active { background: var(--color-ink); border-color: var(--color-ink); color: white; }
+.chip--active .chip-n { color: rgba(255,255,255,.65); }
+.chip--zero { opacity: .5; }
+.tag-panel { padding: 12px; border: 1px solid var(--color-line); border-radius: 14px; background: rgba(255,255,255,.98); box-shadow: var(--shadow-card); }
+.tag-panel > div:first-child { display: flex; justify-content: space-between; margin-bottom: 9px; color: var(--color-ink-2); font-size: 10px; }
+.tag-panel > div:first-child button { color: var(--color-primary); cursor: pointer; }
+.tag-options { display: flex; flex-wrap: wrap; gap: 6px; }
+.tag-options button { min-height: 28px; padding: 4px 9px; border: 1px solid var(--color-line); border-radius: 7px; color: var(--color-ink-2); font-size: 10px; cursor: pointer; }
+.tag-options button.active { border-color: var(--color-primary); background: var(--color-primary-soft); color: var(--color-primary); }
+.map-caption { position: absolute; z-index: 10; top: 146px; right: 14px; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; pointer-events: none; }
+.map-caption > span:last-child { display: none; color: rgba(70,65,55,.55); font-family: var(--font-serif); font-size: 10px; letter-spacing: 1px; }
+.map-mode { display: flex; align-items: center; gap: 5px; padding: 4px 7px; border-radius: 6px; background: rgba(255,255,255,.7); color: var(--color-ink-3); font-size: 8px; backdrop-filter: blur(5px); }
+.map-mode i { width: 4px; height: 4px; border-radius: 50%; background: #a38245; }
+.map-mode i.online { background: var(--color-spot); }
+.fab, .locate { position: absolute; z-index: 25; transition: bottom var(--dur-sheet) var(--ease-out),opacity .2s,transform var(--dur-fast); }
+.fab { left: 16px; min-height: 44px; padding: 0 16px; display: flex; align-items: center; gap: 7px; border: 1px solid rgba(255,255,255,.2); border-radius: 999px; background: var(--color-primary); color: white; box-shadow: var(--shadow-float); font-size: 12px; font-weight: 600; cursor: pointer; }
+.fab:active, .locate:active { transform: scale(.96); }
+.locate { right: 16px; width: 44px; height: 44px; display: grid; place-items: center; border: 1px solid rgba(117,97,72,.15); border-radius: 50%; background: rgba(255,255,255,.96); color: var(--color-primary); box-shadow: 0 7px 20px rgba(60,45,30,.15); cursor: pointer; }
+.locate:disabled { opacity: .7; }
+.spinning { animation: locating-spin 1s linear infinite; }
+@keyframes locating-spin { to { transform: rotate(360deg); } }
+.list-context { display: flex; justify-content: space-between; align-items: center; padding: 0 2px 1px; color: var(--color-ink-3); font-size: 9px; }
+.list-context small { font-size: 9px; }
+.state-tip { min-height: 230px; padding: 35px 20px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+.state-icon { width: 52px; height: 52px; display: grid; place-items: center; border-radius: 50%; background: var(--color-paper); color: var(--color-primary); }
+.state-tip h3 { margin: 13px 0 5px; font-family: var(--font-serif); font-size: 16px; }
+.state-tip p { max-width: 270px; margin: 0; color: var(--color-ink-3); font-size: 11px; line-height: 1.7; }
+.state-tip button { min-height: 38px; margin-top: 16px; padding: 0 14px; display: flex; align-items: center; gap: 6px; border-radius: 10px; background: var(--color-ink); color: white; font-size: 11px; cursor: pointer; }
+.card-skeletons { display: flex; flex-direction: column; gap: 10px; }
+.card-skeleton { height: 112px; padding: 14px; display: flex; gap: 12px; border: 1px solid var(--color-line); border-radius: 17px; }
+.card-skeleton > i { width: 65px; height: 65px; border-radius: 14px; background: #eee9e0; }
+.card-skeleton > span { flex: 1; padding-top: 5px; }
+.card-skeleton b { display: block; height: 10px; margin-bottom: 10px; border-radius: 5px; background: #eee9e0; }
+.card-skeleton b:nth-child(2) { width: 75%; }
+.card-skeleton b:nth-child(3) { width: 90%; }
+.card-skeleton > i, .card-skeleton b { background-image: linear-gradient(100deg,#eee9e0 20%,#f8f5ef 45%,#eee9e0 70%); background-size: 200% 100%; animation: skeleton 1.3s infinite; }
+@keyframes skeleton { to { background-position-x: -200%; } }
+.dish-warning { padding: 9px; border-radius: 8px; background: #f5eddd; color: #80652f; text-align: center; font-size: 10px; }
+.list-end { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 15px 0 7px; color: #b3aa9c; font-family: var(--font-serif); font-size: 9px; letter-spacing: 1px; }
+.list-end span { width: 25px; height: 1px; background: var(--color-line); }
+.toast { position: absolute; z-index: 100; left: 50%; top: 155px; max-width: calc(100% - 40px); padding: 10px 15px; border-radius: 999px; background: rgba(31,29,26,.92); color: white; box-shadow: 0 6px 20px rgba(0,0,0,.15); font-size: 11px; line-height: 1.4; text-align: center; opacity: 0; pointer-events: none; transform: translate(-50%,-7px); transition: opacity .2s,transform .2s; }
+.toast--show { opacity: 1; transform: translate(-50%,0); }
+.is-navigating .toast { top: 95px; }
+@media (min-width: 960px) {
+  .home-top { top: 24px; left: 28px; right: auto; width: 396px; padding: 0; gap: 10px; background: none; }
+  .brand { height: 32px; padding: 0 3px; }
+  .brand h1 { font-size: 19px; }
+  .brand-seal { width: 32px; height: 32px; }
+  .brand-campus { padding: 5px 8px; border-radius: 999px; background: rgba(255,255,255,.75); }
+  .search-bar { height: 49px; border-radius: 15px; }
+  .chips { padding-bottom: 0; }
+  .chip { height: 28px; }
+  .map-caption { top: 27px; right: 28px; align-items: flex-end; gap: 7px; }
+  .map-caption > span:last-child { display: block; }
+  .map-mode { padding: 5px 9px; font-size: 9px; }
+  .fab { left: 446px; bottom: 28px !important; opacity: 1 !important; pointer-events: auto !important; }
+  .locate { right: 28px; bottom: 28px !important; opacity: 1 !important; pointer-events: auto !important; }
+  .toast { top: 30px; }
 }
-
-/* ---------- 地图占位层 ---------- */
-.map-fallback {
-  position: absolute;
-  inset: 0;
-  z-index: 5;
-  background:
-    radial-gradient(120% 80% at 78% 16%, #fbf8f2 0%, var(--color-paper) 58%, var(--color-paper-2) 100%);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  padding: 0 36px;
-  text-align: center;
-}
-.map-fallback b {
-  font-size: 17px;
-  color: var(--color-ink);
-}
-.map-fallback p {
-  margin: 0;
-  font-size: var(--text-base);
-  line-height: 1.8;
-  color: var(--color-ink-2);
-}
-.map-fallback code {
-  font-family: Consolas, monospace;
-  font-size: 12px;
-  background: var(--color-paper-2);
-  border: 1px solid var(--color-line);
-  border-radius: 4px;
-  padding: 1px 5px;
-}
-
-/* ---------- 顶部 ---------- */
-.home-top {
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 0;
-  z-index: 20;
-  padding: 12px 14px 8px;
-  background: linear-gradient(
-    to bottom,
-    rgba(247, 243, 236, 0.97) 66%,
-    rgba(247, 243, 236, 0)
-  );
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-}
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.brand-seal {
-  width: 24px;
-  height: 24px;
-  border-radius: 5px;
-  background: var(--color-primary);
-  color: #fff;
-  font-family: var(--font-serif);
-  font-size: 12px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.brand h1 {
-  margin: 0;
-  font-size: 17px;
-  letter-spacing: 1px;
-}
-.brand-sub {
-  font-size: 10.5px;
-  color: var(--color-ink-2);
-  letter-spacing: 1px;
-  margin-left: auto;
-}
-
-.search-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  background: var(--color-surface);
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-pill);
-  padding: 9px 12px;
-  box-shadow: 0 3px 12px rgba(60, 40, 20, 0.06);
-  cursor: pointer;
-  color: var(--color-ink-2);
-  font-size: var(--text-base);
-  text-align: left;
-}
-.search-ph {
-  flex: 1;
-}
-.search-bar i {
-  width: 1px;
-  height: 14px;
-  background: var(--color-line);
-}
-.search-bar b {
-  font-size: 12px;
-  color: var(--color-primary);
-  font-weight: 600;
-}
-
-/* 类别行（小号，26px，见交互规格 §10.1） */
-.chips {
-  display: flex;
-  gap: 6px;
-  overflow-x: auto;
-  padding: 0 0 2px;
-  scrollbar-width: none;
-}
-.chips::-webkit-scrollbar {
-  display: none;
-}
-.chips .chip {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  height: 26px;
-  padding: 0 9px;
-  border-radius: var(--radius-pill);
-  font-size: var(--text-sm);
-  background: var(--color-surface);
-  border: 1px solid var(--color-line);
-  color: var(--color-ink);
-  cursor: pointer;
-  transition:
-    background 0.18s,
-    color 0.18s,
-    border-color 0.18s;
-}
-.chip-dot {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  display: block;
-  flex: none;
-}
-.chip-n {
-  font-size: 10px;
-  color: var(--color-ink-3);
-  font-variant-numeric: tabular-nums;
-}
-.chip--active {
-  background: var(--color-ink);
-  border-color: var(--color-ink);
-  color: var(--color-paper);
-}
-.chip--active .chip-n {
-  color: rgba(255, 255, 255, 0.6);
-}
-.chip--zero {
-  opacity: 0.45;
-}
-
-/* ---------- 浮动控件 ---------- */
-.fab {
-  position: absolute;
-  left: 14px;
-  z-index: 15;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  background: var(--color-primary);
-  color: #fff;
-  border-radius: var(--radius-pill);
-  padding: 10px 14px;
-  font-size: var(--text-base);
-  font-weight: 600;
-  box-shadow: var(--shadow-float);
-  cursor: pointer;
-  transition:
-    bottom 0.28s var(--ease-out),
-    opacity 0.2s;
-}
-.locate {
-  position: absolute;
-  right: 14px;
-  z-index: 15;
-  width: 40px;
-  height: 40px;
-  border-radius: 50%;
-  background: var(--color-surface);
-  border: 1px solid var(--color-line);
-  box-shadow: 0 6px 16px rgba(60, 40, 20, 0.14);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  color: var(--color-primary);
-  transition:
-    bottom 0.28s var(--ease-out),
-    opacity 0.2s;
-}
-
-/* ---------- 列表状态提示 ---------- */
-.state-tip {
-  padding: 40px 20px;
-  text-align: center;
-  color: var(--color-ink-2);
-  font-size: 12.5px;
-  line-height: 1.8;
-}
-.state-tip--retry {
-  cursor: pointer;
-  color: var(--color-primary);
-}
-
-/* ---------- Toast ---------- */
-.toast {
-  position: absolute;
-  left: 50%;
-  top: 170px;
-  transform: translate(-50%, -6px);
-  background: rgba(31, 29, 26, 0.9);
-  color: #fff;
-  font-size: 12px;
-  padding: 8px 13px;
-  border-radius: var(--radius-pill);
-  opacity: 0;
-  pointer-events: none;
-  transition:
-    opacity 0.2s,
-    transform 0.2s;
-  z-index: 60;
-  white-space: nowrap;
-}
-.toast--show {
-  opacity: 1;
-  transform: translate(-50%, 0);
+@media (prefers-reduced-motion: reduce) {
+  .fab, .locate, .toast { transition: none; }
+  .spinning, .card-skeleton > i, .card-skeleton b { animation: none; }
 }
 </style>

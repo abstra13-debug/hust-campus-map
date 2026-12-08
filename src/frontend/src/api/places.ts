@@ -38,6 +38,17 @@ export async function getPlace(id: string): Promise<Place> {
 
 /** GET /api/canteens/:id/dishes —— 食堂特色菜（阶段 2），招牌排前面由后端负责 */
 export async function getDishes(canteenId: string): Promise<Dish[]> {
-  if (USE_MOCK) return MOCK_DISHES.filter((d) => d.canteen_id === canteenId)
+  if (USE_MOCK) {
+    await sleep(80)
+    return MOCK_DISHES.filter((d) => d.canteen_id === canteenId)
+  }
   return apiGet<Dish[]>(`/api/canteens/${canteenId}/dishes`)
+}
+
+/** 首页卡片和“今天吃什么”共用全量菜品；真实接口不可用时返回已经拿到的部分。 */
+export async function getAllDishes(canteenIds: string[]): Promise<Dish[]> {
+  const results = await Promise.allSettled(canteenIds.map((id) => getDishes(id)))
+  const dishes = results.flatMap((result) => (result.status === 'fulfilled' ? result.value : []))
+  if (!dishes.length && canteenIds.length) throw new Error('菜品数据暂时拿不到')
+  return dishes
 }

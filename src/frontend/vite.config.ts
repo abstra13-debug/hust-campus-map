@@ -8,6 +8,12 @@ export default defineConfig({
   server: {
     port: 5173,
     open: true,
+    watch: {
+      // Windows 上编辑器的原子写入可能让原生 watcher 遇到 EBUSY。
+      usePolling: true,
+      interval: 250,
+      ignored: ['**/test-results/**', '**/scripts/**'],
+    },
     proxy: {
       '/api': {
         target: 'http://localhost:3000',

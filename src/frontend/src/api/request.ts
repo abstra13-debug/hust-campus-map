@@ -22,7 +22,7 @@ const env = (import.meta as any).env ?? {}
 const BASE: string = env.VITE_API_BASE || ''
 
 /** 本地假数据开关：后端没起来时用 */
-export const USE_MOCK: boolean = (env.VITE_USE_MOCK || 'false') === 'true'
+export const USE_MOCK: boolean = env.VITE_USE_MOCK !== 'false'
 
 /** HTTP 状态码 → 用户能看懂的话（规范 §1.3） */
 const HTTP_TEXT: Record<number, string> = {

@@ -1,114 +1,28 @@
-/* ============================================================
-   全局基础样式 + 注入型 DOM 的样式。
-   规则：组件私有的样式写在各自 .vue 的 scoped 里，不要放这里；
-   只有「不经过 Vue 渲染」的 DOM（地图标记、地图容器）才放全局。
-   ============================================================ */
-
-* {
-  box-sizing: border-box;
-  -webkit-tap-highlight-color: transparent;
-}
-
-html,
-body,
-#app {
-  margin: 0;
-  height: 100%;
-}
-
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body, #app { margin: 0; width: 100%; height: 100%; }
+html { color-scheme: light; }
 body {
   font-family: var(--font-sans);
   color: var(--color-ink);
-  background: var(--color-paper);
-  overflow: hidden; /* 页面不滚动，滚动只发生在抽屉列表里 */
+  background: #dfdbd2;
+  overflow: hidden;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
 }
-
-button {
-  font-family: inherit;
-  border: none;
-  background: none;
-  padding: 0;
-  color: inherit;
+#app { height: 100dvh; max-width: 1600px; margin: 0 auto; overflow: hidden; background: var(--color-paper); }
+button, input, select, textarea { font: inherit; }
+button { border: 0; background: none; padding: 0; color: inherit; }
+button, select { touch-action: manipulation; }
+button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 3px; }
+button:disabled { cursor: not-allowed; }
+::selection { background: #ead0c9; color: var(--color-primary-deep); }
+.app-icon { display: block; flex: none; }
+.map-holder { position: absolute; inset: 0; }
+.map-holder .amap-container { background: var(--color-paper) !important; }
+.amap-logo, .amap-copyright { opacity: .55; }
+@media (min-width: 960px) {
+  #app { border-left: 1px solid rgba(70,60,45,.08); border-right: 1px solid rgba(70,60,45,.08); box-shadow: 0 0 70px rgba(55,45,35,.1); }
 }
-
-/* ---------- 地图容器 ---------- */
-.map-holder {
-  position: absolute;
-  inset: 0;
-}
-/* 地图瓦片没加载出来之前，底色用纸色，别露白 */
-.map-holder .amap-container {
-  background: var(--color-paper) !important;
-}
-
-/* ---------- 地图标记 pin ----------
-   由 map/amap.ts 用 createElement 注入，scoped 样式管不到，必须放全局。
-   视觉规范照《交互规格-地图点击》§5。 */
-.pin {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  cursor: pointer;
-  transform-origin: 50% 100%;
-  transition: transform var(--dur-fast) var(--ease-out);
-}
-.pin b {
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  color: #fff;
-  font-size: 12px;
-  font-weight: 600;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: 2px solid #fff;
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.22);
-  transition: box-shadow var(--dur-fast) var(--ease-out);
-}
-.pin i {
-  width: 2px;
-  height: 7px;
-  background: rgba(0, 0, 0, 0.18);
-}
-.pin--cafe b {
-  background: var(--color-cafe);
-}
-.pin--canteen b {
-  background: var(--color-canteen);
-}
-.pin--spot b {
-  background: var(--color-spot);
-}
-/* 选中：放大 1.22 + 主色 20% 光圈（别用纯红，会像报错） */
-.pin--on {
-  transform: scale(1.22);
-  z-index: 6;
-}
-.pin--on b {
-  box-shadow:
-    0 0 0 6px rgba(163, 35, 43, 0.2),
-    0 6px 16px rgba(0, 0, 0, 0.28);
-}
-/* 选中瞬间的一次性扩散光圈，700ms */
-.pin--halo::before {
-  content: "";
-  position: absolute;
-  bottom: 2px;
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
-  border: 2px solid rgba(163, 35, 43, 0.5);
-  animation: pin-halo 0.7s ease-out 1;
-}
-@keyframes pin-halo {
-  from {
-    transform: scale(0.5);
-    opacity: 0.9;
-  }
-  to {
-    transform: scale(1.5);
-    opacity: 0;
-  }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }

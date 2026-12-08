@@ -1,118 +1,45 @@
-/* ============================================================
-   设计 token —— 初版 A「学院风」
-   来源：docs/ 设计方向（纸色底 + 华科红点缀 + 衬线标题 + 圆角卡片）
-   用法：组件里只用 var(--xxx)，不要写死色号和像素
-   注意：--color-primary 是占位值，拿到学校官方 VI 后统一替换这一处
-   ============================================================ */
-
+/* 学院风设计 token：纸张、墨色与华科红。 */
 :root {
-  /* ---------- 主色（华科红，占位） ---------- */
-  --color-primary: #A3232B;
-  --color-primary-deep: #7E1A21;
-  --color-primary-soft: #F3E2E2;   /* 主色 8% 视觉，用于选中底 */
-
-  /* ---------- 中性色 ---------- */
-  --color-paper: #F7F3EC;          /* 页面底（对外叫"纸色"，不要叫灰） */
-  --color-paper-2: #EFE8DB;        /* 次一级底 / 缩略图底 */
-  --color-surface: #FFFFFF;        /* 卡片、面板 */
-  --color-ink: #1F1D1A;            /* 正文 */
-  --color-ink-2: #6B655C;          /* 次要文字 */
-  --color-ink-3: #9A9389;          /* 计数、占位提示 */
-  --color-line: #E2DACB;           /* 分割线、卡片描边 */
-
-  /* ---------- 类别色（地图标记 / 卡片图标） ---------- */
-  --color-cafe: #6B4A2F;
-  --color-canteen: #A3232B;
-  --color-spot: #2F5D50;
-
-  /* ---------- 字体 ---------- */
-  --font-serif: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "SimSun", serif;
-  --font-sans: -apple-system, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
-
-  /* ---------- 字号 ---------- */
-  --text-xs: 10px;      /* 计数、角标 */
-  --text-sm: 11.5px;    /* 元信息、标签 */
-  --text-base: 13px;    /* 正文 */
-  --text-md: 14.5px;    /* 卡片标题 */
-  --text-lg: 16px;      /* 面板标题 */
-  --text-xl: 21px;      /* 浮层大标题 */
-
-  /* ---------- 间距（4 的倍数） ---------- */
+  --color-primary: #9e2a2b;
+  --color-primary-deep: #771d22;
+  --color-primary-soft: #f5e7e2;
+  --color-paper: #f7f4ed;
+  --color-paper-2: #ece6da;
+  --color-surface: #fffefb;
+  --color-ink: #25241f;
+  --color-ink-2: #6c675e;
+  --color-ink-3: #9a9388;
+  --color-line: #e5ded2;
+  --color-cafe: #765238;
+  --color-canteen: #9e2a2b;
+  --color-spot: #356454;
+  --font-serif: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+  --text-xs: 10px;
+  --text-sm: 11.5px;
+  --text-base: 13px;
+  --text-md: 14.5px;
+  --text-lg: 17px;
+  --text-xl: 22px;
   --sp-1: 4px;
   --sp-2: 8px;
   --sp-3: 12px;
   --sp-4: 16px;
   --sp-5: 24px;
   --sp-6: 32px;
-
-  /* ---------- 圆角 ---------- */
-  --radius-card: 16px;
+  --radius-card: 17px;
   --radius-sm: 11px;
   --radius-pill: 999px;
-
-  /* ---------- 阴影 ---------- */
-  --shadow-card: 0 4px 14px rgba(60, 40, 20, .07);
-  --shadow-float: 0 8px 22px rgba(163, 35, 43, .34);
-  --shadow-sheet: 0 -8px 28px rgba(60, 40, 20, .14);
-
-  /* ---------- 动效 ---------- */
+  --shadow-card: 0 5px 18px rgba(68, 52, 32, .07);
+  --shadow-float: 0 8px 22px rgba(158, 42, 43, .26);
+  --shadow-sheet: 0 -10px 35px rgba(68, 52, 32, .13);
   --ease-out: cubic-bezier(.2, .8, .2, 1);
   --dur-fast: 180ms;
   --dur-base: 260ms;
   --dur-sheet: 300ms;
 }
 
-/* ============================================================
-   常用组合（组件里可以直接复用，避免每个文件重写）
-   ============================================================ */
-
-/* 卡片 */
-.card {
-  background: var(--color-surface);
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-card);
-  padding: var(--sp-3) var(--sp-3);
-}
-
-/* 选中态：1px 主色边 + 3px 主色外环（透明度 12%，别用纯红） */
-.card--selected {
-  border-color: var(--color-primary);
-  background: #FEFAF8;
-  box-shadow: 0 0 0 3px rgba(163, 35, 43, .12);
-}
-
-/* 类别小签 */
-.tag {
-  font-size: var(--text-xs);
-  color: var(--color-ink-2);
-  background: var(--color-paper);
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-pill);
-  padding: 2px var(--sp-1);
-}
-
-/* 类别行（小号） */
-.chip {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-1);
-  height: 26px;
-  padding: 0 9px;
-  font-size: var(--text-sm);
-  background: var(--color-surface);
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-pill);
-  color: var(--color-ink);
-}
-.chip--active {
-  background: var(--color-ink);
-  border-color: var(--color-ink);
-  color: var(--color-paper);
-}
-
-/* 标题（衬线） */
-.title-serif {
-  font-family: var(--font-serif);
-  font-weight: 600;
-  letter-spacing: .3px;
-}
+.card { background: var(--color-surface); border: 1px solid var(--color-line); border-radius: var(--radius-card); padding: var(--sp-3); }
+.card--selected { border-color: var(--color-primary); background: #fffaf7; box-shadow: 0 0 0 3px rgba(158,42,43,.11); }
+.title-serif { font-family: var(--font-serif); font-weight: 600; letter-spacing: .25px; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }

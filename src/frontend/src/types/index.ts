@@ -50,6 +50,8 @@ export interface Activity {
   place_id?: string
 }
 
+export type NavigationOrigin = 'location' | 'south-gate' | 'east-gate' | 'library'
+
 export type TargetType = 'place' | 'dish'
 
 /** 点评 */

@@ -1,148 +1,115 @@
 <script setup lang="ts">
-/**
- * 地点卡片（抽屉列表里的一行）。
- * 阶段 0 只做：缩略图 + 名称 + 类别/标签 + 简介；距离和招牌菜在阶段 1/2 加。
- */
-import { computed } from 'vue'
-import type { Place } from '../types'
+import { computed, ref, watch } from 'vue'
+import type { Dish, Place } from '../types'
+import { formatDistance } from '../utils'
+import AppIcon from './AppIcon.vue'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   place: Place
   active?: boolean
+  distance?: number | null
+  dishes?: Dish[]
+}>(), { active: false, distance: null, dishes: () => [] })
+
+const emit = defineEmits<{
+  select: [id: string]
+  detail: [id: string]
+  dish: [placeId: string, dishId: string]
 }>()
 
-defineEmits<{ select: [id: string] }>()
-
-const CAT_LABEL: Record<string, string> = {
-  cafe: '咖啡',
-  canteen: '食堂',
-  spot: '打卡点',
-}
-const THUMB_CHAR: Record<string, string> = {
-  cafe: '咖',
-  canteen: '食',
-  spot: '景',
-}
-
-const thumb = computed(() => THUMB_CHAR[props.place.category] ?? '·')
-const catLabel = computed(() => CAT_LABEL[props.place.category] ?? '')
+const labels = { cafe: '咖啡饮品', canteen: '校园食堂', spot: '校园风景' }
+const icons = { cafe: 'coffee', canteen: 'utensils', spot: 'landmark' }
+const signatureDishes = computed(() => props.dishes.filter((dish) => dish.is_signature).slice(0, 3))
+const imageFailed = ref(false)
+watch(() => props.place.image, () => { imageFailed.value = false })
 </script>
 
 <template>
-  <article
-    class="pcard"
-    :class="[`pcard--${place.category}`, { 'pcard--active': active }]"
-    :data-id="place.id"
-    @click="$emit('select', place.id)"
-  >
-    <div class="pcard-thumb">{{ thumb }}</div>
-    <div class="pcard-body">
-      <h3 class="title-serif">{{ place.name }}</h3>
-      <div class="pcard-meta">
-        <span class="pcard-cat">{{ catLabel }}</span>
-        <span v-for="t in place.tags ?? []" :key="t" class="pcard-tag">{{ t }}</span>
-      </div>
-      <p v-if="place.intro" class="pcard-desc">{{ place.intro }}</p>
+  <article class="pcard" :class="[`pcard--${place.category}`, { 'pcard--active': active }]" :data-id="place.id">
+    <button class="pcard-main" type="button" :aria-label="`在地图上选中${place.name}`" @click="emit('select', place.id)">
+      <span class="pcard-thumb">
+        <img v-if="place.image && !imageFailed" :src="place.image" :alt="place.name" @error="imageFailed = true" />
+        <AppIcon v-else :name="icons[place.category]" :size="27" :stroke-width="1.45" />
+        <span class="thumb-ring"></span>
+      </span>
+      <span class="pcard-body">
+        <span class="pcard-eyebrow">
+          {{ labels[place.category] }}
+          <i v-if="distance !== null">·</i>
+          <span v-if="distance !== null">{{ formatDistance(distance) }}</span>
+        </span>
+        <strong class="title-serif">{{ place.name }}</strong>
+        <span class="pcard-desc">{{ place.intro || (place.tags ?? []).join(' · ') }}</span>
+      </span>
+    </button>
+
+    <button class="pcard-open" type="button" :aria-label="`查看${place.name}详情`" @click="emit('detail', place.id)">
+      <AppIcon name="chevronRight" :size="17" />
+    </button>
+
+    <div v-if="signatureDishes.length" class="pcard-dishes">
+      <span class="dish-caption"><AppIcon name="sparkles" :size="12" /> 招牌</span>
+      <button
+        v-for="dish in signatureDishes"
+        :key="dish.id"
+        type="button"
+        @click="emit('dish', place.id, dish.id)"
+      >{{ dish.name }} <b>¥{{ dish.price }}</b></button>
     </div>
-    <span class="pcard-arrow">›</span>
+
+    <footer class="pcard-footer">
+      <span v-if="place.hours"><AppIcon name="clock" :size="12" /> {{ place.hours }}</span>
+      <span v-else>{{ (place.tags ?? []).slice(0, 2).join(' · ') }}</span>
+      <button type="button" @click="emit('detail', place.id)">看看这里 <AppIcon name="arrowRight" :size="13" /></button>
+    </footer>
   </article>
 </template>
 
 <style scoped>
 .pcard {
+  position: relative;
   border: 1px solid var(--color-line);
-  border-radius: 14px;
-  padding: 11px 12px;
-  display: flex;
-  gap: 11px;
+  border-radius: 17px;
+  padding: 13px 13px 0;
   background: var(--color-surface);
-  cursor: pointer;
-  transition:
-    border-color 0.2s,
-    background 0.2s,
-    box-shadow 0.2s;
+  transition: border-color var(--dur-fast), background var(--dur-fast), box-shadow var(--dur-fast), transform var(--dur-fast);
 }
-/* 选中：1px 主色边 + 主色 12% 外环 + 暖底（交互规格 §5） */
-.pcard--active {
-  border-color: var(--color-primary);
-  background: #fefaf8;
-  box-shadow: 0 0 0 3px rgba(163, 35, 43, 0.12);
-}
-
+.pcard:hover { border-color: #c9bba6; transform: translateY(-1px); }
+.pcard--active { border-color: var(--color-primary); background: #fffaf7; box-shadow: 0 0 0 3px rgba(158, 42, 43, 0.11); }
+.pcard-main { width: 100%; display: flex; gap: 12px; padding: 0 25px 12px 0; text-align: left; cursor: pointer; }
 .pcard-thumb {
+  position: relative;
   flex: none;
-  width: 52px;
-  height: 52px;
-  border-radius: var(--radius-sm);
-  background: var(--color-paper-2);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-family: var(--font-serif);
-  font-size: 20px;
-  color: var(--color-ink-2);
-}
-.pcard--cafe .pcard-thumb {
-  background: #efe6da;
-  color: var(--color-cafe);
-}
-.pcard--canteen .pcard-thumb {
-  background: var(--color-primary-soft);
-  color: var(--color-canteen);
-}
-.pcard--spot .pcard-thumb {
-  background: #e3ede7;
-  color: var(--color-spot);
-}
-
-.pcard-body {
-  min-width: 0;
-  flex: 1;
-}
-.pcard-body h3 {
-  margin: 0 0 2px;
-  font-size: var(--text-md);
-  letter-spacing: 0.3px;
-}
-.pcard-meta {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--text-xs);
-  color: var(--color-ink-2);
-  margin-bottom: 4px;
-  flex-wrap: wrap;
-}
-.pcard-cat {
-  font-size: 9.5px;
-  padding: 1px 6px;
-  border-radius: 20px;
-  background: var(--color-paper);
-  color: var(--color-ink-2);
-  border: 1px solid var(--color-line);
-}
-.pcard-tag {
-  font-size: 9.5px;
-  padding: 1px 6px;
-  border-radius: 20px;
-  background: var(--color-paper);
-  color: var(--color-ink-2);
-  border: 1px solid var(--color-line);
-}
-.pcard-desc {
-  margin: 0;
-  font-size: var(--text-sm);
-  line-height: 1.55;
-  color: var(--color-ink-2);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
+  width: 65px;
+  height: 65px;
+  border-radius: 15px;
+  display: grid;
+  place-items: center;
   overflow: hidden;
+  background: var(--color-paper-2);
+  color: var(--color-ink-2);
 }
-.pcard-arrow {
-  flex: none;
-  align-self: center;
-  color: #c9c1b2;
-  font-size: 15px;
-}
+.pcard-thumb::before { content: ''; position: absolute; width: 46px; height: 46px; border: 1px solid currentColor; border-radius: 50%; opacity: .12; }
+.pcard-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.pcard-thumb .app-icon { position: relative; z-index: 1; }
+.thumb-ring { position: absolute; inset: 5px; border: 1px solid currentColor; border-radius: 11px; opacity: .08; }
+.pcard--cafe .pcard-thumb { background: #eee5d9; color: var(--color-cafe); }
+.pcard--canteen .pcard-thumb { background: #f4e4df; color: var(--color-canteen); }
+.pcard--spot .pcard-thumb { background: #e2ebe2; color: var(--color-spot); }
+.pcard-body { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.pcard-eyebrow { display: flex; align-items: center; gap: 5px; color: var(--color-ink-3); font-size: 10px; line-height: 1.3; }
+.pcard-eyebrow i { font-style: normal; }
+.pcard-body strong { margin-top: 4px; font-size: 16px; line-height: 1.35; letter-spacing: .2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pcard-desc { margin-top: 5px; font-size: 11.5px; line-height: 1.5; color: var(--color-ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pcard-open { position: absolute; top: 15px; right: 10px; width: 32px; height: 36px; display: grid; place-items: center; color: var(--color-ink-3); cursor: pointer; border-radius: 10px; }
+.pcard-open:hover { background: var(--color-paper); color: var(--color-primary); }
+.pcard-dishes { display: flex; align-items: center; gap: 5px; overflow-x: auto; padding: 0 0 11px; scrollbar-width: none; }
+.pcard-dishes::-webkit-scrollbar { display: none; }
+.dish-caption { display: inline-flex; align-items: center; gap: 3px; flex: none; color: var(--color-primary); font-size: 10px; margin-right: 1px; }
+.pcard-dishes button { flex: none; min-height: 26px; padding: 3px 8px; border-radius: 7px; background: var(--color-paper); color: var(--color-ink-2); font-size: 10.5px; cursor: pointer; }
+.pcard-dishes button:hover { background: var(--color-primary-soft); color: var(--color-primary); }
+.pcard-dishes b { color: var(--color-primary); font-weight: 600; margin-left: 2px; }
+.pcard-footer { min-height: 32px; margin: 0 -13px; padding: 0 13px; border-top: 1px solid #eee8de; display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--color-ink-3); font-size: 10px; }
+.pcard-footer > span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pcard-footer button { min-height: 32px; display: inline-flex; align-items: center; gap: 3px; flex: none; color: var(--color-primary); font-size: 10.5px; cursor: pointer; }
 </style>
