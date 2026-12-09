@@ -198,6 +198,21 @@ try {
   await evaluate(`document.querySelector('.tag-options button.active')?.click()`)
   await click('.filter-button')
 
+  // 阶段 5：活动图层（数据来自冰岩平台，前端用本地 mock）
+  await evaluate(`document.querySelector('.activity-toggle')?.click()`)
+  await waitFor(`document.querySelector('.activity-panel')`, 8000)
+  await waitFor(`document.querySelectorAll('.act-card').length > 0`, 8000)
+  assert(await evaluate(`document.querySelectorAll('.act-card').length >= 3`), '活动面板加载出活动')
+  assert(await evaluate(`document.querySelectorAll('.pin--activity').length >= 2`), '活动图层在地图上显示标记')
+  await screenshot('mobile-activity')
+  await evaluate(`([...document.querySelectorAll('.activity-filter button')].find((el) => el.textContent.trim() === '本周'))?.click()`)
+  await sleep(600)
+  assert(await evaluate(`document.querySelectorAll('.act-card').length >= 5`), '切到「本周」活动条数变多')
+  assert(await evaluate(`document.body.innerText.includes('未定位')`), '匹配不到地点的活动进「未定位」')
+  await evaluate(`document.querySelector('.activity-top .round')?.click()`)
+  await sleep(400)
+  assert(!(await evaluate(`Boolean(document.querySelector('.activity-panel'))`)), '活动面板可关闭且图层跟着关掉')
+
   await setSearch('喻园')
   await click('.pcard-open')
   await waitFor(`document.querySelector('.detail')`)
@@ -247,6 +262,16 @@ try {
   await screenshot('desktop-home')
   await setSearch('茶百道')
   assert(await evaluate(`document.querySelector('.sheet-list').innerText.includes('茶百道')`), '桌面端搜索交互正常')
+
+  // 平台挂了（用 mock 的 ?activityDown=1 模拟 503）：降级提示，但不影响其它功能
+  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
+  await send('Page.navigate', { url: `${baseUrl}?activityDown=1` })
+  await waitFor(`document.querySelectorAll('.pcard').length > 0`, 12000)
+  await evaluate(`document.querySelector('.activity-toggle')?.click()`)
+  await waitFor(`document.body.innerText.includes('活动暂时拿不到')`, 10000)
+  assert(true, '活动接口挂了时给出「活动暂时拿不到」')
+  assert(await evaluate(`document.querySelectorAll('.pcard').length > 0`), '活动挂了不影响地点列表')
+  await screenshot('mobile-activity-down')
 
   assert(browserErrors.length === 0, `浏览器无未捕获脚本异常${browserErrors.length ? `：${browserErrors.join('\n')}` : ''}`)
   await writeFile(join(outputDir, 'smoke-result.json'), JSON.stringify({ ok: true, baseUrl, checks: 'mobile + desktop main flow', browserErrors }, null, 2))

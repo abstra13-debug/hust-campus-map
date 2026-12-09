@@ -13,7 +13,7 @@ import {
   createAmapAdapter,
   isAmapConfigured,
 } from './amap'
-import type { LngLat, RouteResult } from './amap'
+import type { ActivityPin, LngLat, RouteResult } from './amap'
 
 const props = withDefaults(
   defineProps<{
@@ -25,8 +25,10 @@ const props = withDefaults(
     userLocation: LngLat | null
     /** 可选：视野计数池；不传则使用 places，不影响实际显示标记。 */
     countPlaces?: Place[]
+    /** 活动图层（阶段 5）：已匹配到地点的活动，空数组表示图层关闭。 */
+    activities?: ActivityPin[]
   }>(),
-  { activeId: null, userLocation: null, countPlaces: undefined },
+  { activeId: null, userLocation: null, countPlaces: undefined, activities: () => [] },
 )
 
 const emit = defineEmits<{
@@ -34,6 +36,7 @@ const emit = defineEmits<{
   blank: []
   viewport: [ids: string[]]
   mode: [mode: 'amap' | 'fallback']
+  activity: [id: string]
 }>()
 
 type MapMode = 'amap' | 'fallback'
@@ -129,6 +132,19 @@ const projectedUserLocation = computed(() =>
   currentLocation.value ? screenPoint(currentLocation.value) : null,
 )
 
+/** 活动图层在示意图模式下的投影（真实地图走 amap adapter 的 Marker） */
+const projectedActivities = computed(() =>
+  (props.activities ?? [])
+    .map((item) => ({ item, point: screenPoint([item.lng, item.lat]) }))
+    .filter(
+      ({ point }) =>
+        point.x >= -48 &&
+        point.x <= size.width + 48 &&
+        point.y >= -52 &&
+        point.y <= size.height + 48,
+    ),
+)
+
 const routeLinePoints = computed(() =>
   routePath.value
     .map((position) => {
@@ -187,6 +203,10 @@ function renderRealMarkers(): void {
   adapter.renderMarkers(props.places, {
     activeId: props.activeId,
     onSelect: (id) => emit('select', id),
+  })
+  // 活动图层跟着一起重画：真实地图用金色 Marker，示意图模式用下面的 HTML 标记
+  adapter.renderActivityMarkers(props.activities ?? [], {
+    onSelect: (id) => emit('activity', id),
   })
 }
 
@@ -422,6 +442,12 @@ watch(
 watch(
   () => props.activeId,
   () => renderRealMarkers(),
+)
+
+watch(
+  () => props.activities,
+  () => renderRealMarkers(),
+  { deep: true },
 )
 
 watch(
@@ -682,6 +708,23 @@ defineExpose({
       </svg>
 
       <div class="campus-map__pin-layer">
+        <button
+          v-for="{ item, point } in projectedActivities"
+          :key="`activity-${item.id}`"
+          type="button"
+          class="pin pin--activity"
+          :style="{ left: `${point.x}px`, top: `${point.y}px`, transform: 'translate(-50%, -100%)' }"
+          :data-activity-id="item.id"
+          :aria-label="`查看活动：${item.title}`"
+          :title="item.title"
+          @pointerdown.stop
+          @mousedown.stop
+          @dblclick.stop
+          @click.stop="emit('activity', item.id)"
+        >
+          <b aria-hidden="true">活</b>
+          <i aria-hidden="true"></i>
+        </button>
         <button
           v-for="{ place, point } in projectedPins"
           :key="place.id"

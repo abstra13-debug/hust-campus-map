@@ -44,12 +44,23 @@ interface MarkerOptions {
   onSelect: (id: string) => void
 }
 
+/** 活动图层上的一个点：来自冰岩动态，已匹配到地图上的地点 */
+export interface ActivityPin {
+  id: string
+  lng: number
+  lat: number
+  title: string
+}
+
 export interface AmapAdapter {
   init(el: HTMLElement): Promise<void>
   isReady(): boolean
   onViewportChanged(cb: () => void): () => void
   onBlank(cb: () => void): () => void
   renderMarkers(places: Place[], opts: MarkerOptions): void
+  /** 活动图层：单独一套金色标记，和地点标记互不干扰 */
+  renderActivityMarkers(pins: ActivityPin[], opts: { onSelect: (id: string) => void }): void
+  clearActivityMarkers(): void
   panToPlace(place: Place, visibleHeight?: number): void
   panToCoordinate(position: LngLat, visibleHeight?: number): void
   visiblePlaces(places: Place[], visibleHeightPx: number): Place[]
@@ -250,6 +261,7 @@ export function createAmapAdapter(): AmapAdapter {
   let container: HTMLElement | null = null
   let initPromise: Promise<void> | null = null
   let markers: AmapOverlay[] = []
+  let activityMarkers: AmapOverlay[] = []
   let routeOverlays: AmapOverlay[] = []
   let userMarker: AmapOverlay | null = null
   let walking: AmapInstance = null
@@ -441,6 +453,55 @@ export function createAmapAdapter(): AmapAdapter {
       markers.push(marker)
     }
     if (markers.length) map.add(markers)
+  }
+
+  /** 活动图层标记：金色方角「活」字，点击打开活动详情 */
+  function renderActivityMarkers(pins: ActivityPin[], opts: { onSelect: (id: string) => void }): void {
+    if (map && activityMarkers.length) map.remove(activityMarkers)
+    activityMarkers = []
+    if (!map || !ns) return
+
+    for (const pin of pins) {
+      const position: LngLat = [pin.lng, pin.lat]
+      if (!validPosition(position)) continue
+      const el = document.createElement('button')
+      el.type = 'button'
+      el.className = 'pin pin--activity'
+      el.dataset.activityId = pin.id
+      el.title = pin.title
+      el.setAttribute('aria-label', `查看活动：${pin.title}`)
+
+      const char = document.createElement('b')
+      char.setAttribute('aria-hidden', 'true')
+      char.textContent = '活'
+      const stem = document.createElement('i')
+      stem.setAttribute('aria-hidden', 'true')
+      el.append(char, stem)
+
+      el.addEventListener('click', (event) => {
+        event.stopPropagation()
+        opts.onSelect(pin.id)
+      })
+      for (const eventName of ['pointerdown', 'mousedown', 'touchstart', 'dblclick']) {
+        el.addEventListener(eventName, (event) => event.stopPropagation())
+      }
+
+      activityMarkers.push(
+        new ns.Marker({
+          position,
+          content: el,
+          anchor: 'bottom-center',
+          zIndex: 105,
+          extData: { activityId: pin.id },
+        }),
+      )
+    }
+    if (activityMarkers.length) map.add(activityMarkers)
+  }
+
+  function clearActivityMarkers(): void {
+    if (map && activityMarkers.length) map.remove(activityMarkers)
+    activityMarkers = []
   }
 
   function setVisibleHeight(px: number): void {
@@ -661,6 +722,8 @@ export function createAmapAdapter(): AmapAdapter {
     onViewportChanged,
     onBlank,
     renderMarkers,
+    renderActivityMarkers,
+    clearActivityMarkers,
     panToPlace,
     panToCoordinate,
     visiblePlaces,

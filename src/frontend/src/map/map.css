@@ -67,6 +67,31 @@
   background: #2f5d50;
 }
 
+/* 活动图层（阶段 5）：金色方角「活」字，和三个地点类别一眼区分开 */
+.campus-map .pin--activity b {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  background: #b8862f;
+  font-size: 11px;
+  letter-spacing: 1px;
+}
+
+.campus-map .pin--activity {
+  animation: activity-pop 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@keyframes activity-pop {
+  from {
+    transform: translate(-50%, -100%) scale(0.6);
+    opacity: 0;
+  }
+  to {
+    transform: translate(-50%, -100%) scale(1);
+    opacity: 1;
+  }
+}
+
 .campus-map .pin--on {
   transform: scale(1.2);
   z-index: 8;

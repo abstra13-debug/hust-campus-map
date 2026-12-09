@@ -7,10 +7,13 @@ import PlaceDetail from '../components/PlaceDetail.vue'
 import MealPicker from '../components/MealPicker.vue'
 import NavigationPanel from '../components/NavigationPanel.vue'
 import AppIcon from '../components/AppIcon.vue'
+import ActivityPanel from '../components/ActivityPanel.vue'
 import CampusMap from '../map/CampusMap.vue'
-import type { LngLat, RouteResult } from '../map/amap'
+import type { ActivityPin, LngLat, RouteResult } from '../map/amap'
 import { getAllDishes, getPlaces } from '../api/places'
-import type { Category, Dish, NavigationOrigin, Place } from '../types'
+import { getActivities } from '../api/activities'
+import type { ActivityRange } from '../api/activities'
+import type { Activity, Category, Dish, NavigationOrigin, Place } from '../types'
 import { debounce, distanceMeters } from '../utils'
 import { subCategory } from '../utils/subCategory'
 import { buildAmapWalkingUrl, openUrl } from '../utils/amapLink'
@@ -67,6 +70,8 @@ watch(sheetH, (px) => {
 })
 const visibleMapHeight = computed(() => {
   if (navigationPlace.value || isDesktop.value) return vh.value
+  // 活动面板占下半屏时，地图只露出上面那部分
+  if (activityOpen.value) return Math.max(180, Math.round(vh.value * 0.42))
   // 面板接近全屏时地图其实已经看不见了，沿用上一次分屏时的可见高度，列表才不会突然空掉
   const effectiveSheet = sheetFull.value ? lastSheetH.value : sheetH.value
   return Math.max(180, vh.value - effectiveSheet)
@@ -350,6 +355,91 @@ function showToast(message: string) {
   window.clearTimeout(toastTimer)
   toastTimer = window.setTimeout(() => { toast.value = '' }, 2400)
 }
+/* ---------- 活动图层（阶段 5，数据来自冰岩平台，后端代理） ---------- */
+const activityOpen = ref(false)
+const activityRange = ref<ActivityRange>('today')
+const activities = ref<Activity[]>([])
+const activityLoading = ref(false)
+const activityError = ref('')
+const activityFocusPlace = ref<string | null>(null)
+let activityRequest = 0
+
+async function loadActivities(range: ActivityRange = activityRange.value): Promise<void> {
+  const requestId = ++activityRequest
+  activityRange.value = range
+  activityLoading.value = true
+  activityError.value = ''
+  try {
+    const list = await getActivities(range)
+    if (requestId === activityRequest) activities.value = list
+  } catch (error) {
+    if (requestId === activityRequest) {
+      activities.value = []
+      activityError.value = error instanceof Error ? error.message : '活动暂时拿不到'
+    }
+  } finally {
+    if (requestId === activityRequest) activityLoading.value = false
+  }
+}
+function openActivities(): void {
+  activityOpen.value = true
+  activityFocusPlace.value = null
+  if (!activities.value.length && !activityLoading.value) void loadActivities()
+}
+function closeActivities(): void {
+  activityOpen.value = false
+  activityFocusPlace.value = null
+  activityRequest++
+  activities.value = []
+  activityError.value = ''
+}
+function toggleActivities(): void {
+  if (activityOpen.value) closeActivities()
+  else openActivities()
+}
+/** 点地图上的活动标记：面板已经开着，就把这个地点的活动展开 */
+function openActivitiesAt(placeId: string): void {
+  activityFocusPlace.value = placeId
+  if (!activityOpen.value) openActivities()
+}
+/** 地图上的活动标记：同一个地点只留一个，免得叠在一起 */
+const activityPins = computed<ActivityPin[]>(() => {
+  if (!activityOpen.value) return []
+  const grouped = new Map<string, { placeId: string; count: number; title: string }>()
+  for (const item of activities.value) {
+    if (!item.place_id) continue
+    const hit = grouped.get(item.place_id)
+    if (hit) hit.count += 1
+    else grouped.set(item.place_id, { placeId: item.place_id, count: 1, title: item.title })
+  }
+  const pins: ActivityPin[] = []
+  for (const group of grouped.values()) {
+    const place = places.value.find((item) => item.id === group.placeId)
+    if (!place) continue
+    pins.push({
+      id: group.placeId,
+      lng: place.lng,
+      lat: place.lat,
+      title: group.count > 1 ? `${place.name} · ${group.count} 个活动` : `${place.name} · ${group.title}`,
+    })
+  }
+  return pins
+})
+function openActivityPlace(placeId: string): void {
+  const place = places.value.find((item) => item.id === placeId)
+  if (!place) {
+    showToast('这个地点还没有收录')
+    return
+  }
+  closeActivities()
+  openDetail(place.id)
+}
+const activityStyle = computed<CSSProperties>(() => ({
+  bottom: `${Math.min(sheetH.value, vh.value) + 62}px`,
+  opacity: sheetH.value < vh.value - 90 ? '1' : '0',
+  pointerEvents: sheetH.value < vh.value - 90 ? 'auto' : 'none',
+}))
+
 const floatStyle = computed<CSSProperties>(() => ({
   bottom: `${Math.min(sheetH.value, vh.value) + 14}px`,
   opacity: sheetH.value < vh.value - 90 ? '1' : '0',
@@ -378,10 +468,12 @@ onBeforeUnmount(() => {
       :active-id="activeId"
       :visible-height="visibleMapHeight"
       :user-location="userLocation"
+      :activities="activityPins"
       @select="selectPlace"
       @blank="activeId = null"
       @viewport="onViewport"
       @mode="mapMode = $event"
+      @activity="openActivitiesAt"
     />
 
     <header v-if="!navigationPlace" class="home-top">
@@ -434,6 +526,19 @@ onBeforeUnmount(() => {
     </div>
 
     <template v-if="!navigationPlace">
+      <button
+        v-if="!navigationPlace"
+        class="activity-toggle"
+        :class="{ on: activityOpen }"
+        type="button"
+        :style="activityStyle"
+        :aria-pressed="activityOpen"
+        aria-label="校园活动图层"
+        @click="toggleActivities"
+      >
+        活
+        <span v-if="activities.length" class="activity-badge">{{ activities.length }}</span>
+      </button>
       <button class="fab" type="button" :style="floatStyle" @click="mealOpen = true">
         <AppIcon name="sparkles" :size="18" /><span>今天吃什么</span>
       </button>
@@ -474,6 +579,19 @@ onBeforeUnmount(() => {
         </template>
       </Sheet>
     </template>
+
+    <ActivityPanel
+      v-if="activityOpen"
+      :activities="activities"
+      :loading="activityLoading"
+      :error="activityError"
+      :range="activityRange"
+      :focus-place-id="activityFocusPlace"
+      @close="closeActivities"
+      @range="loadActivities"
+      @retry="loadActivities()"
+      @place="openActivityPlace"
+    />
 
     <NavigationPanel
       v-if="navigationPlace"
@@ -562,6 +680,45 @@ onBeforeUnmount(() => {
 .locate:disabled { opacity: .7; }
 .spinning { animation: locating-spin 1s linear infinite; }
 @keyframes locating-spin { to { transform: rotate(360deg); } }
+
+/* 活动图层开关：位置在定位钮上方，开启后变成金色 */
+.activity-toggle {
+  position: absolute;
+  right: 14px;
+  z-index: 20;
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--color-surface);
+  border: 1px solid var(--color-line);
+  box-shadow: 0 6px 16px rgba(60, 40, 20, 0.14);
+  color: #8a6a2f;
+  font-family: var(--font-serif);
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: bottom var(--dur-sheet) var(--ease-out), opacity var(--dur-base), background var(--dur-fast), color var(--dur-fast);
+}
+.activity-toggle:hover { background: #f6efe1; }
+.activity-toggle.on { background: #b8862f; border-color: #b8862f; color: #fff; }
+.activity-badge {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  display: grid;
+  place-items: center;
+  border-radius: 9px;
+  background: var(--color-primary);
+  color: #fff;
+  font-size: 9px;
+  font-family: var(--font-sans);
+  font-weight: 600;
+}
 .list-context { display: flex; justify-content: space-between; align-items: center; padding: 0 2px 1px; color: var(--color-ink-3); font-size: 9px; }
 .list-context small { font-size: 9px; }
 .state-tip { min-height: 230px; padding: 35px 20px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
