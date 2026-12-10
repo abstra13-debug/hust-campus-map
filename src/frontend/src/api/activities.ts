@@ -24,13 +24,34 @@ function inRange(item: Activity, range: ActivityRange): boolean {
   return published.getTime() >= from
 }
 
+function formatLocal(date: Date): string {
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+}
+
+/**
+ * mock 数据里写的是固定日期，放几天后「今天」就空了、演示会显得没活动。
+ * 这里把所有时间整体平移到「最新一条 = 3 小时前」，相对间隔保持不变，
+ * 这样无论哪天打开，今天/本周都能看到内容。接真实后端后这段自然不再生效。
+ */
+function freshen(list: Activity[]): Activity[] {
+  const times = list.map((item) => parseTime(item.publish_time)?.getTime() ?? 0)
+  const newest = Math.max(0, ...times)
+  if (!newest) return list
+  const shift = Date.now() - 3 * 3600 * 1000 - newest
+  return list.map((item) => {
+    const time = parseTime(item.publish_time)?.getTime() ?? 0
+    return { ...item, publish_time: formatLocal(new Date(time + shift)) }
+  })
+}
+
 export async function getActivities(range: ActivityRange = 'week'): Promise<Activity[]> {
   if (USE_MOCK) {
     // 演示"平台挂了"的兜底：在地址后面加 ?activityDown=1
     if (typeof window !== 'undefined' && window.location.search.includes('activityDown=1')) {
       throw new ApiError(50301, '活动暂时拿不到')
     }
-    return MOCK_ACTIVITIES.filter((item) => inRange(item, range)).sort(
+    return freshen(MOCK_ACTIVITIES).filter((item) => inRange(item, range)).sort(
       (a, b) => (parseTime(b.publish_time)?.getTime() ?? 0) - (parseTime(a.publish_time)?.getTime() ?? 0),
     )
   }

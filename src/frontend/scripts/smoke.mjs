@@ -178,6 +178,13 @@ try {
   await waitFor(`document.querySelectorAll('.pcard').length > 0`, 12000)
   await sleep(400)
   assert(await evaluate(`document.querySelectorAll('.pcard').length >= 3`), '移动端加载地点列表')
+  // 点卡片正文 = 直接打开详情（不用再点「查看详情」）
+  await evaluate(`document.querySelector('.pcard-main')?.click()`)
+  await waitFor(`document.querySelector('.detail')`, 8000)
+  assert(true, '点卡片直接打开详情')
+  await evaluate(`document.querySelector('.detail-nav .round-button')?.click()`)
+  await sleep(500)
+  assert(!(await evaluate(`Boolean(document.querySelector('.detail'))`)), '详情页可返回地图')
   assert(await evaluate(`document.querySelector('.campus-map--fallback') && document.body.innerText.includes('校园示意模式')`), 'SDK 不可用时保持校园示意模式')
   await screenshot('mobile-home')
 

@@ -214,6 +214,14 @@ function closeDetail() {
   detailPlaceId.value = null
   detailDishId.value = null
 }
+/**
+ * 点列表卡片 = 选中（标记高亮 + 地图平移）并直接打开详情。
+ * 用户反馈：只做"选中"太绕，点地点后要点两下才看到导航入口。
+ */
+function openPlaceFromCard(id: string): void {
+  selectPlace(id)
+  openDetail(id)
+}
 function dishesFor(placeId: string) {
   return dishes.value.filter((dish) => dish.canteen_id === placeId)
 }
@@ -570,7 +578,7 @@ onBeforeUnmount(() => {
             :active="place.id === activeId"
             :distance="distanceFor(place)"
             :dishes="dishesFor(place.id)"
-            @select="selectPlace"
+            @select="openPlaceFromCard"
             @detail="openDetail"
             @dish="openDetail"
           />
