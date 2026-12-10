@@ -1,0 +1,84 @@
+# 把 src/frontend 构建成静态站点并发布到 GitHub Pages
+# 触发：推送到 main 或手动 Run workflow
+# 需要的仓库 Secrets（Settings → Secrets and variables → Actions）：
+#   VITE_AMAP_KEY              高德 JS API 2.0 的 Key
+#   VITE_AMAP_SECURITY_CODE    与 Key 配对的安全密钥
+# 需要开启：Settings → Pages → Build and deployment → Source = GitHub Actions
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: src/frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/configure-pages@v5
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+          cache-dependency-path: src/frontend/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build
+        env:
+          # Pages 站点在子路径 /hust-campus-map/ 下，Vite 需要对应 base
+          PAGES_BASE: /hust-campus-map/
+          # 没有后端：用本地 mock 数据，保证打开就能用
+          VITE_USE_MOCK: 'true'
+          VITE_API_BASE: ''
+          # 密钥从仓库 Secrets 注入，不进代码、不进 git 历史
+          VITE_AMAP_KEY: ${{ secrets.VITE_AMAP_KEY }}
+          VITE_AMAP_SECURITY_CODE: ${{ secrets.VITE_AMAP_SECURITY_CODE }}
+        run: pnpm build
+
+      # 生成后检查一下 Key 真的注入了，避免白屏却看不出原因
+      - name: Check env injected
+        run: |
+          if grep -rq "VITE_AMAP_KEY" dist/assets 2>/dev/null; then
+            echo "::warning::产物里出现了 VITE_AMAP_KEY 字样，请确认不是把变量名当字符串打包"
+          fi
+          if grep -rq "webapi.amap.com/maps?v=2.0&key=" dist/assets; then
+            echo "OK: 高德 SDK 地址已写入产物"
+          else
+            echo "::error::产物里没有高德 SDK 地址，检查 Secrets 是否配置"
+            exit 1
+          fi
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: src/frontend/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
