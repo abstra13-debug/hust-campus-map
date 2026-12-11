@@ -16,15 +16,21 @@ export interface RouteResult {
   is_fallback: boolean
 }
 
-/** 主校区范围；同时也用于降级示意图的经纬度投影。 */
+/**
+ * 主校区范围（含东校区/韵苑/光谷一侧，留约 300–500 m 边距）；
+ * 同时也用于降级示意图的经纬度投影。
+ * 旧值只有 1.6×1.55 km，导致往东拖被 setLimitBounds 挡住，看不到东边校区。
+ */
 export const CAMPUS_BOUNDS = {
-  sw: [114.404, 30.506] as LngLat,
-  ne: [114.421, 30.52] as LngLat,
+  sw: [114.39, 30.492] as LngLat,
+  ne: [114.45, 30.54] as LngLat,
 }
 
-export const CAMPUS_CENTER: LngLat = [114.4135, 30.5125]
-export const DEFAULT_ZOOM = 15.5
-const ZOOM_RANGE: [number, number] = [14, 19]
+export const CAMPUS_CENTER: LngLat = [114.42, 30.516]
+/** 默认缩放：一屏基本能看到整个主校区 */
+export const DEFAULT_ZOOM = 13.9
+/** 下限 13 级：约 7 km 宽，足够容纳整个校园；上限 19 级看到街道 */
+const ZOOM_RANGE: [number, number] = [13, 19]
 const WALKING_SPEED = 1.3 // 米/秒，仅用于降级路线的步行时间估算
 
 export const PIN_CHAR: Record<Category, string> = {

@@ -89,6 +89,24 @@
       "reason": "按串算，随便点。",
       "recommend_count": 18,
       "is_signature": false
+    },
+    {
+      "id": "dish-011",
+      "canteen_id": "canteen-005",
+      "name": "东园小炒肉",
+      "price": 14,
+      "reason": "二楼现炒，锅气足。",
+      "recommend_count": 27,
+      "is_signature": true
+    },
+    {
+      "id": "dish-012",
+      "canteen_id": "canteen-005",
+      "name": "酸辣粉",
+      "price": 7,
+      "reason": "冬天来一碗，出汗快。",
+      "recommend_count": 33,
+      "is_signature": true
     }
   ]
 }
