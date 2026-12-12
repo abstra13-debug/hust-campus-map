@@ -10,7 +10,7 @@
       "publish_time": "2026-12-08 09:20:00",
       "publisher": "后勤饮食服务中心",
       "location": "集贤楼二楼",
-      "place_id": "canteen-002"
+      "place_id": "canteen-011"
     },
     {
       "id": "act-002",
@@ -20,7 +20,7 @@
       "publish_time": "2026-12-08 12:10:00",
       "publisher": "校学生会",
       "location": "梧桐大道中段",
-      "place_id": "spot-003"
+      "place_id": "spot-006"
     },
     {
       "id": "act-003",
@@ -29,8 +29,7 @@
       "media": [],
       "publish_time": "2026-12-08 08:05:00",
       "publisher": "图书馆咖啡",
-      "location": "图书馆一层",
-      "place_id": "cafe-002"
+      "location": "图书馆一层"
     },
     {
       "id": "act-004",
@@ -39,8 +38,7 @@
       "media": [],
       "publish_time": "2026-12-07 20:40:00",
       "publisher": "摄影社",
-      "location": "喻家山观景台",
-      "place_id": "spot-002"
+      "location": "喻家山观景台"
     },
     {
       "id": "act-005",
@@ -60,7 +58,7 @@
       "publish_time": "2026-12-08 21:05:00",
       "publisher": "韵苑夜宵档",
       "location": "韵苑",
-      "place_id": "canteen-004"
+      "place_id": "canteen-015"
     },
     {
       "id": "act-007",
@@ -69,8 +67,7 @@
       "media": [],
       "publish_time": "2026-12-08 10:00:00",
       "publisher": "就业指导中心",
-      "location": "东九楼一层大厅",
-      "place_id": null
+      "location": "东九楼一层大厅"
     },
     {
       "id": "act-008",
@@ -79,8 +76,7 @@
       "media": [],
       "publish_time": "2026-12-07 16:20:00",
       "publisher": "后勤保障部",
-      "location": "南一门",
-      "place_id": null
+      "location": "南一门"
     },
     {
       "id": "act-009",
@@ -90,7 +86,7 @@
       "publish_time": "2026-12-05 11:15:00",
       "publisher": "喻园餐厅",
       "location": "喻园餐厅三楼",
-      "place_id": "canteen-001"
+      "place_id": "canteen-008"
     },
     {
       "id": "act-010",
@@ -99,8 +95,7 @@
       "media": [],
       "publish_time": "2026-12-08 18:45:00",
       "publisher": "东一面包房",
-      "location": "东一面包房",
-      "place_id": "cafe-004"
+      "location": "东一面包房"
     },
     {
       "id": "act-011",
@@ -109,8 +104,7 @@
       "media": [],
       "publish_time": "2026-12-04 09:00:00",
       "publisher": "体育部",
-      "location": "中心操场",
-      "place_id": null
+      "location": "中心操场"
     },
     {
       "id": "act-012",
@@ -120,17 +114,17 @@
       "publish_time": "2026-12-08 07:40:00",
       "publisher": "后勤保障部",
       "location": "集贤楼门口",
-      "place_id": "canteen-002"
+      "place_id": "canteen-011"
     },
     {
       "id": "act-013",
-      "title": "梧桐咖啡期末周延长营业到 23:00",
-      "content": "即日起到 12 月 20 日，东九梧桐咖啡营业时间延长到 23:00，插座位置先到先得。",
+      "title": "梧桐语会饮咖啡厅期末周延长营业到 23:00",
+      "content": "即日起到 12 月 20 日，梧桐语会饮咖啡厅营业时间延长到 23:00，插座位置先到先得。",
       "media": [],
       "publish_time": "2026-12-06 09:30:00",
-      "publisher": "梧桐咖啡",
-      "location": "东九楼",
-      "place_id": "cafe-001"
+      "publisher": "梧桐语会饮咖啡厅",
+      "location": "梧桐语",
+      "place_id": "cafe-006"
     },
     {
       "id": "act-014",
@@ -139,8 +133,7 @@
       "media": [],
       "publish_time": "2026-12-07 10:10:00",
       "publisher": "学校办公室",
-      "location": "全校",
-      "place_id": null
+      "location": "全校"
     }
   ]
 }

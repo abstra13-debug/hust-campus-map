@@ -6,7 +6,7 @@
 - 地图：高德 JS API 2.0；无 Key 时使用同一组件内的 SVG 校园示意图
 - 数据：`src/backend/data/*.json` 是唯一源头，构建前由脚本同步到前端；`VITE_USE_MOCK=false` 时切到团队接口
 - 坐标：地点与路线统一使用 GCJ-02，数组格式为 `[lng, lat]`
-- 后端：接口待实现，开发代理目标为 `http://localhost:3000`
+- 后端：零依赖的 Node HTTP 服务（`backend/server.mjs`），开发代理目标为 `http://localhost:3000`
 
 ## 启动与检查
 
@@ -55,7 +55,7 @@ src/frontend/src/mock/{places,dishes}.json  生成文件，已被 Git 忽略
 
 同步脚本会校验：id 重复、类别非法、缺经纬度、坐标跑出主校区、菜品挂在不存在的地点下、菜品缺价格。任一项不过就报错退出，坏数据进不了构建产物。
 
-活动数据 `src/frontend/src/mock/activities.json` 是手写的演示数据，接口就绪后由后端提供。
+活动数据是演示数据：后端从 `src/backend/data/activities.json` 读，前端无后端模式读 `src/frontend/src/mock/activities.json`，两份内容一致。
 
 ## 地图：双模式与镜头动画
 
@@ -105,11 +105,14 @@ src/frontend/src/mock/{places,dishes}.json  生成文件，已被 Git 忽略
 
 ## 接口约定
 
+后端 `src/backend/server.mjs` 已实现下面四个接口，零依赖，`node server.mjs` 启动，默认端口 3000。
+
 - `GET /api/places`（可带 `category=cafe|canteen|spot`）
 - `GET /api/places/:id`
 - `GET /api/canteens/:id/dishes`（招牌菜排前面）
 - `GET /api/activities?range=today|week`
 - 响应外壳：`{ code, message, data }`，只有 `code === 0` 视为成功
+- 业务失败也返回 HTTP 200，靠 `code` 区分（40401 找不到、40001 参数错）；只有路径不存在才返回 HTTP 404
 - 地点与菜品字段保持团队规定的 `snake_case`，不做驼峰转换
 - 时间字符串使用 `parseTime()` 将空格替换为 `T`，兼容 iOS Safari
 
@@ -118,5 +121,5 @@ src/frontend/src/mock/{places,dishes}.json  生成文件，已被 Git 忽略
 - 菜品名和价格来自小红书笔记，还没实地核实；35 个地点缺简介或营业时间，图片字段全空
 - 无 Key 的示意图和路线只用于开发和答辩降级，不能当作真实地理导航
 - 高德 Key 的域名白名单、实际步行道路与定位精度仍需在真机上验证
-- 活动图层目前是演示数据，后端代理和缓存还没实现
+- 活动是演示数据，后端接口已经通了，但还没接冰岩开放平台的真实数据源
 - AI 助手、点评与收藏属于后续加分阶段，本次未加入主线
