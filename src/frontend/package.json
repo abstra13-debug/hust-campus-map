@@ -4,10 +4,11 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "vite build",
+    "data:sync": "node scripts/sync-data.mjs",
+    "dev": "node scripts/sync-data.mjs && vite",
+    "build": "node scripts/sync-data.mjs && vite build",
     "preview": "vite preview",
-    "typecheck": "vue-tsc --noEmit",
+    "typecheck": "node scripts/sync-data.mjs && vue-tsc --noEmit",
     "test:smoke": "node scripts/smoke.mjs"
   },
   "dependencies": {

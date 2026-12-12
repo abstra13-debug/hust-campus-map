@@ -3,3 +3,7 @@ node_modules/
 dist/
 *.log
 test-results/
+
+# 由 src/backend/data 同步生成（node scripts/sync-data.mjs），不提交，避免两份数据打架
+src/frontend/src/mock/places.json
+src/frontend/src/mock/dishes.json

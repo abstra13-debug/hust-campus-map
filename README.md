@@ -106,6 +106,21 @@ git push origin main
 - 部署用的是 mock 数据（`VITE_USE_MOCK=true`），所以线上不需要后端也能完整演示
 - **前端 Key 会出现在公开产物里**，这是前端 Key 的固有特性，不是泄露事故；保护手段是安全密钥 + 域名白名单 + 配额。真正需要保密的是冰岩平台 Key 和大模型 Key，那两个必须放后端
 
+## 数据从哪来
+
+地点和菜品数据**只有一份源头**：`src/backend/data/places.json`、`dishes.json`（产品同学采集维护）。
+
+前端不手改数据，构建前自动同步：
+
+```powershell
+cd src/frontend
+pnpm data:sync      # 手动同步（dev / build / typecheck 也会自动跑）
+```
+
+- 数据会写到 `src/frontend/src/mock/`，这两个生成文件已被 Git 忽略，**不要手动编辑**
+- 同步脚本带校验：id 重复、类别非法、坐标跑出主校区、菜品挂在不存在的地点下，都会直接报错退出，坏数据进不了构建
+- 改数据只需改 `src/backend/data/*.json`，前端和线上 Pages 会自动跟着更新
+
 ## 验证与生产构建
 
 ```powershell

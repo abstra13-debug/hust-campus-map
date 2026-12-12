@@ -31,17 +31,19 @@ function formatLocal(date: Date): string {
 
 /**
  * mock 数据里写的是固定日期，放几天后「今天」就空了、演示会显得没活动。
- * 这里把所有时间整体平移到「最新一条 = 3 小时前」，相对间隔保持不变，
- * 这样无论哪天打开，今天/本周都能看到内容。接真实后端后这段自然不再生效。
+ * 这里按发布时间排序，重新排成「最新一条 = 40 分钟前，之后每 2 小时一条」，
+ * 保证任何一天打开：今天有若干条、本周有全部。接真实后端后这段自然不再生效。
  */
 function freshen(list: Activity[]): Activity[] {
-  const times = list.map((item) => parseTime(item.publish_time)?.getTime() ?? 0)
-  const newest = Math.max(0, ...times)
-  if (!newest) return list
-  const shift = Date.now() - 3 * 3600 * 1000 - newest
+  const ranked = [...list].sort(
+    (a, b) => (parseTime(b.publish_time)?.getTime() ?? 0) - (parseTime(a.publish_time)?.getTime() ?? 0),
+  )
+  const now = Date.now()
+  const newest = now - 40 * 60 * 1000
+  const step = 2 * 3600 * 1000
   return list.map((item) => {
-    const time = parseTime(item.publish_time)?.getTime() ?? 0
-    return { ...item, publish_time: formatLocal(new Date(time + shift)) }
+    const rank = ranked.findIndex((entry) => entry.id === item.id)
+    return { ...item, publish_time: formatLocal(new Date(newest - Math.max(0, rank) * step)) }
   })
 }
 

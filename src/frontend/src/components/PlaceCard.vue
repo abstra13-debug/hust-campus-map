@@ -39,7 +39,7 @@ watch(() => props.place.image, () => { imageFailed.value = false })
           <span v-if="distance !== null">{{ formatDistance(distance) }}</span>
         </span>
         <strong class="title-serif">{{ place.name }}</strong>
-        <span class="pcard-desc">{{ place.intro || (place.tags ?? []).join(' · ') }}</span>
+        <span v-if="place.intro || (place.tags ?? []).length" class="pcard-desc">{{ place.intro || (place.tags ?? []).join(' · ') }}</span>
       </span>
     </button>
 
@@ -59,7 +59,7 @@ watch(() => props.place.image, () => { imageFailed.value = false })
 
     <footer class="pcard-footer">
       <span v-if="place.hours"><AppIcon name="clock" :size="12" /> {{ place.hours }}</span>
-      <span v-else>{{ (place.tags ?? []).slice(0, 2).join(' · ') }}</span>
+      <span v-else-if="(place.tags ?? []).length">{{ (place.tags ?? []).slice(0, 2).join(' · ') }}</span>
       <button type="button" @click="emit('detail', place.id)">看看这里 <AppIcon name="arrowRight" :size="13" /></button>
     </footer>
   </article>
