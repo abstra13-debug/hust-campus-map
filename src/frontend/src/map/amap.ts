@@ -31,6 +31,9 @@ export const CAMPUS_CENTER: LngLat = [114.42, 30.516]
 export const DEFAULT_ZOOM = 13.9
 /** 下限 13 级：约 7 km 宽，足够容纳整个校园；上限 19 级看到街道 */
 const ZOOM_RANGE: [number, number] = [13, 19]
+/** 选中地点后把视野缩到约 1.2 km 宽；定位后约 1.5 km */
+export const FOCUS_SPAN_METERS = 1200
+export const NEARBY_SPAN_METERS = 1500
 const WALKING_SPEED = 1.3 // 米/秒，仅用于降级路线的步行时间估算
 
 export const PIN_CHAR: Record<Category, string> = {
@@ -68,10 +71,12 @@ export interface AmapAdapter {
   renderActivityMarkers(pins: ActivityPin[], opts: { onSelect: (id: string) => void }): void
   clearActivityMarkers(): void
   panToPlace(place: Place, visibleHeight?: number): void
-  panToCoordinate(position: LngLat, visibleHeight?: number): void
+  /** spanMeters 给了就同时把视野缩到约这么宽（带动画），只放大不缩小 */
+  panToCoordinate(position: LngLat, visibleHeight?: number, spanMeters?: number): void
   visiblePlaces(places: Place[], visibleHeightPx: number): Place[]
   setVisibleHeight(px: number): void
-  setUserLocation(position: LngLat | null): void
+  /** scan 为 true 时在定位点上播一次雷达扫描动画 */
+  setUserLocation(position: LngLat | null, opts?: { scan?: boolean }): void
   locate(): Promise<LngLat>
   planRoute(start: LngLat, end: LngLat): Promise<RouteResult>
   renderRoute(path: LngLat[]): void
@@ -219,6 +224,21 @@ function assertPosition(position: LngLat): void {
   if (!validPosition(position)) throw new Error('INVALID_LNGLAT')
 }
 
+function clampZoom(zoom: number): number {
+  if (!Number.isFinite(zoom)) return DEFAULT_ZOOM
+  return Math.max(ZOOM_RANGE[0], Math.min(ZOOM_RANGE[1], zoom))
+}
+
+/**
+ * Web 墨卡托下，屏幕宽 widthPx 像素正好显示 spanMeters 米时对应的缩放级别。
+ * 用来把「选中地点后缩进多少」统一成按屏幕宽度算，手机和桌面得到的视野一致。
+ */
+function zoomForSpan(widthPx: number, lat: number, spanMeters: number): number {
+  const metersPerPixelAtZoom0 = 156543.03392 * Math.cos((lat * Math.PI) / 180)
+  if (!Number.isFinite(widthPx) || widthPx <= 0 || spanMeters <= 0) return DEFAULT_ZOOM
+  return clampZoom(Math.log2((widthPx * metersPerPixelAtZoom0) / spanMeters))
+}
+
 function distanceMeters(a: LngLat, b: LngLat): number {
   const rad = Math.PI / 180
   const dLat = (b[1] - a[1]) * rad
@@ -270,6 +290,8 @@ export function createAmapAdapter(): AmapAdapter {
   let activityMarkers: AmapOverlay[] = []
   let routeOverlays: AmapOverlay[] = []
   let userMarker: AmapOverlay | null = null
+  let userPosition: LngLat | null = null
+  let scanTimer: number | undefined
   let walking: AmapInstance = null
   let routeVersion = 0
   let lifecycleVersion = 0
@@ -514,7 +536,7 @@ export function createAmapAdapter(): AmapAdapter {
     visibleHeight = Number.isFinite(px) ? Math.max(0, px) : 0
   }
 
-  function panToCoordinate(position: LngLat, height = visibleHeight): void {
+  function panToCoordinate(position: LngLat, height = visibleHeight, spanMeters?: number): void {
     assertPosition(position)
     if (!map) return
     setVisibleHeight(height)
@@ -522,16 +544,31 @@ export function createAmapAdapter(): AmapAdapter {
     const width = Number(size?.getWidth?.() ?? size?.width ?? container?.clientWidth ?? 0)
     const fullHeight = Number(size?.getHeight?.() ?? size?.height ?? container?.clientHeight ?? 0)
     const usableHeight = Math.min(fullHeight, Math.max(0, height))
+    const offsetPx = usableHeight > 0 && usableHeight < fullHeight ? fullHeight / 2 - usableHeight / 2 : 0
+
+    // 需要缩进时：按目标缩放把抽屉遮挡的那段换算成纬度偏移，一次性带动画平移 + 放大。
+    // 不依赖当前像素投影，所以缩放动画过程中不会被抽屉带偏。
+    if (spanMeters) {
+      const currentZoom = Number(map.getZoom?.() ?? DEFAULT_ZOOM)
+      const targetZoom = Math.max(currentZoom, zoomForSpan(width, position[1], spanMeters))
+      if (targetZoom > currentZoom + 0.01) {
+        const metersPerPixel = (156543.03392 * Math.cos((position[1] * Math.PI) / 180)) / Math.pow(2, targetZoom)
+        const center: LngLat = [position[0], position[1] - (offsetPx * metersPerPixel) / 111320]
+        if (typeof map.setZoomAndCenter === 'function') map.setZoomAndCenter(targetZoom, center)
+        else {
+          map.setZoom?.(targetZoom)
+          map.setCenter?.(center)
+        }
+        return
+      }
+    }
 
     // 抽屉遮住下半屏时，把地点放到未遮住区域的中心，而非整张地图中心。
-    if (usableHeight > 0 && usableHeight < fullHeight && map.containerToLngLat) {
+    if (offsetPx > 0 && map.containerToLngLat) {
       const point = map.lngLatToContainer(position)
       const px = Number(point?.getX?.() ?? point?.x ?? 0)
       const py = Number(point?.getY?.() ?? point?.y ?? 0)
-      const target = map.containerToLngLat([
-        px,
-        py + fullHeight / 2 - usableHeight / 2,
-      ])
+      const target = map.containerToLngLat([px, py + offsetPx])
       const center = asLngLat(target)
       if (center) {
         map.panTo(center)
@@ -542,7 +579,7 @@ export function createAmapAdapter(): AmapAdapter {
   }
 
   function panToPlace(place: Place, height = visibleHeight): void {
-    panToCoordinate([place.lng, place.lat], height)
+    panToCoordinate([place.lng, place.lat], height, FOCUS_SPAN_METERS)
   }
 
   function visiblePlaces(places: Place[], visibleHeightPx: number): Place[] {
@@ -559,17 +596,35 @@ export function createAmapAdapter(): AmapAdapter {
     })
   }
 
-  function setUserLocation(position: LngLat | null): void {
+  function setUserLocation(position: LngLat | null, opts?: { scan?: boolean }): void {
     if (position) assertPosition(position)
     if (!map || !ns) return
+    const unchanged =
+      Boolean(position) &&
+      Boolean(userPosition) &&
+      position![0] === userPosition![0] &&
+      position![1] === userPosition![1]
+    // 位置没变、也不重播扫描时不重建 Marker，否则会把正在播的扫描动画掐掉。
+    if (unchanged && !opts?.scan) return
     if (userMarker) {
       map.remove(userMarker)
       userMarker = null
     }
+    window.clearTimeout(scanTimer)
+    userPosition = position ? [position[0], position[1]] : null
     if (!position) return
+
     const el = document.createElement('div')
     el.className = 'campus-map-user-location'
     el.setAttribute('aria-label', '我的位置')
+    if (opts?.scan) {
+      el.classList.add('is-scanning')
+      const radar = document.createElement('span')
+      radar.className = 'campus-map-user-location__radar'
+      radar.setAttribute('aria-hidden', 'true')
+      el.append(radar)
+      scanTimer = window.setTimeout(() => el.classList.remove('is-scanning'), 2600)
+    }
     userMarker = new ns.Marker({
       position,
       content: el,
@@ -710,6 +765,8 @@ export function createAmapAdapter(): AmapAdapter {
     markers = []
     routeOverlays = []
     userMarker = null
+    userPosition = null
+    window.clearTimeout(scanTimer)
     walking = null
     viewportCallbacks.clear()
     blankCallbacks.clear()

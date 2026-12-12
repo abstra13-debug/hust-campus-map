@@ -9,6 +9,8 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import type { Place } from '../types'
 import {
   CAMPUS_BOUNDS,
+  FOCUS_SPAN_METERS,
+  NEARBY_SPAN_METERS,
   PIN_CHAR,
   createAmapAdapter,
   isAmapConfigured,
@@ -51,6 +53,8 @@ const currentLocation = ref<LngLat | null>(
 )
 const localVisibleHeight = ref(Number.isFinite(props.visibleHeight) ? Math.max(0, props.visibleHeight) : 0)
 const isDragging = ref(false)
+/** 示意图模式下的定位扫描动画开关 */
+const scanning = ref(false)
 const adapter = createAmapAdapter()
 
 const WORLD_WIDTH = 1200
@@ -62,6 +66,8 @@ let disposed = false
 let loadVersion = 0
 let routeVersion = 0
 let viewportTimer: number | undefined
+let cameraTween: number | undefined
+let scanTimer: number | undefined
 let resizeObserver: ResizeObserver | null = null
 let cameraInitialised = false
 let pendingFocus: Place | null = null
@@ -232,6 +238,7 @@ function fitZoom(): number {
 }
 
 function resetFallbackView(): void {
+  cancelCameraTween()
   const desiredY = effectiveVisibleHeight() > 0 ? effectiveVisibleHeight() / 2 : size.height / 2
   camera.zoom = fitZoom()
   camera.x = WORLD_WIDTH / 2
@@ -239,18 +246,90 @@ function resetFallbackView(): void {
   clampCamera()
 }
 
-function panFallbackTo(position: LngLat): void {
+/** 示意图模式：校园范围换算成每个世界单位多少米（北纬 30.5 附近 1 经度约 96 km） */
+function metersPerWorldUnit(): number {
+  const lngSpan = CAMPUS_BOUNDS.ne[0] - CAMPUS_BOUNDS.sw[0]
+  return (lngSpan * 96000) / WORLD_WIDTH
+}
+
+/** 视野宽度约 spanMeters 时对应的 camera.zoom */
+function zoomForSpan(spanMeters: number): number {
+  if (!size.width) return camera.zoom
+  const targetScale = size.width / (spanMeters / metersPerWorldUnit())
+  return clamp(targetScale / baseScale.value, fitZoom(), 4.5)
+}
+
+function cancelCameraTween(): void {
+  if (cameraTween !== undefined) {
+    window.cancelAnimationFrame(cameraTween)
+    cameraTween = undefined
+  }
+}
+
+/** 用 620ms 缓出曲线把相机推过去；用户一拖动或缩放就立刻让出控制权 */
+function animateCameraTo(target: { x: number; y: number; zoom: number }, duration = 620): void {
+  cancelCameraTween()
+  const reduced =
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  if (reduced || duration <= 0) {
+    camera.x = target.x
+    camera.y = target.y
+    camera.zoom = target.zoom
+    clampCamera()
+    scheduleViewport()
+    return
+  }
+  const from = { x: camera.x, y: camera.y, zoom: camera.zoom }
+  const start = performance.now()
+  const step = (now: number) => {
+    const progress = Math.min(1, (now - start) / duration)
+    const eased = 1 - Math.pow(1 - progress, 3)
+    camera.x = from.x + (target.x - from.x) * eased
+    camera.y = from.y + (target.y - from.y) * eased
+    camera.zoom = from.zoom + (target.zoom - from.zoom) * eased
+    if (progress < 1) {
+      cameraTween = window.requestAnimationFrame(step)
+    } else {
+      cameraTween = undefined
+      clampCamera()
+      scheduleViewport()
+    }
+  }
+  cameraTween = window.requestAnimationFrame(step)
+}
+
+/** 把地点放到可见区域中心，并把视野缩到约 spanMeters 宽（带动画） */
+function focusFallbackTo(position: LngLat, spanMeters: number): void {
   const point = worldPoint(position)
   const visibleHeight = effectiveVisibleHeight()
-  const desiredX = size.width / 2
   const desiredY = visibleHeight > 0 ? visibleHeight / 2 : size.height / 2
-  camera.x = point.x - (desiredX - size.width / 2) / currentScale.value
-  camera.y = point.y - (desiredY - size.height / 2) / currentScale.value
-  clampCamera()
+  const zoom = Math.max(camera.zoom, zoomForSpan(spanMeters))
+  const scale = Math.max(0.01, baseScale.value * zoom)
+  animateCameraTo({
+    x: point.x,
+    y: point.y - (desiredY - size.height / 2) / scale,
+    zoom,
+  })
+}
+
+/** 定位成功后在定位点播一次雷达扫描 */
+function startScan(): void {
+  window.clearTimeout(scanTimer)
+  scanning.value = false
+  // 下一帧再打开，保证原地重复定位时动画能重播
+  void nextTick(() => {
+    scanning.value = true
+    scanTimer = window.setTimeout(() => {
+      scanning.value = false
+    }, 2600)
+  })
 }
 
 function fitFallbackRoute(path: LngLat[]): void {
   if (path.length < 2 || !size.width || !size.height) return
+  // 路线规划可能紧跟在定位之后（起点选「我的位置」），先掐掉定位的镜头动画，否则它会把路线视野覆盖掉。
+  cancelCameraTween()
   const points = path.map(worldPoint)
   const xs = points.map((point) => point.x)
   const ys = points.map((point) => point.y)
@@ -277,7 +356,7 @@ function panToPlace(place: Place): void {
     adapter.panToPlace(place, effectiveVisibleHeight())
     pendingFocus = null
   } else {
-    panFallbackTo([place.lng, place.lat])
+    focusFallbackTo([place.lng, place.lat], FOCUS_SPAN_METERS)
   }
   scheduleViewport()
 }
@@ -305,6 +384,7 @@ function zoomIn(): void {
     adapter.zoomIn()
     scheduleViewport()
   } else {
+    cancelCameraTween()
     zoomFallbackAt(camera.zoom * 1.35)
   }
 }
@@ -314,12 +394,14 @@ function zoomOut(): void {
     adapter.zoomOut()
     scheduleViewport()
   } else {
+    cancelCameraTween()
     zoomFallbackAt(camera.zoom / 1.35)
   }
 }
 
 function resetView(): void {
   pendingFocus = null
+  cancelCameraTween()
   if (mode.value === 'amap' && adapter.isReady()) {
     adapter.resetView(effectiveVisibleHeight())
   } else {
@@ -334,10 +416,11 @@ async function locate(): Promise<LngLat> {
   if (disposed) return position
   currentLocation.value = [position[0], position[1]]
   if (mode.value === 'amap' && adapter.isReady()) {
-    adapter.setUserLocation(position)
-    adapter.panToCoordinate(position, effectiveVisibleHeight())
+    adapter.setUserLocation(position, { scan: true })
+    adapter.panToCoordinate(position, effectiveVisibleHeight(), NEARBY_SPAN_METERS)
   } else {
-    panFallbackTo(position)
+    focusFallbackTo(position, NEARBY_SPAN_METERS)
+    startScan()
   }
   scheduleViewport()
   return [position[0], position[1]]
@@ -363,6 +446,7 @@ function clearRoute(): void {
 
 function onPointerDown(event: PointerEvent): void {
   if (event.button !== 0 || event.isPrimary === false || mode.value !== 'fallback') return
+  cancelCameraTween()
   drag = {
     pointerId: event.pointerId,
     startX: event.clientX,
@@ -405,6 +489,7 @@ function onFallbackBlank(): void {
 }
 
 function onWheel(event: WheelEvent): void {
+  cancelCameraTween()
   const factor = Math.exp(-event.deltaY * 0.0015)
   zoomFallbackAt(camera.zoom * factor, event.clientX, event.clientY)
 }
@@ -518,6 +603,8 @@ onBeforeUnmount(() => {
   loadVersion++
   routeVersion++
   window.clearTimeout(viewportTimer)
+  window.clearTimeout(scanTimer)
+  cancelCameraTween()
   resizeObserver?.disconnect()
   window.removeEventListener('resize', measure)
   adapter.destroy()
@@ -751,13 +838,16 @@ defineExpose({
         <div
           v-if="projectedUserLocation"
           class="campus-map-user-location campus-map__user"
+          :class="{ 'is-scanning': scanning }"
           :style="{
             left: `${projectedUserLocation.x}px`,
             top: `${projectedUserLocation.y}px`,
           }"
           role="img"
           aria-label="我的位置"
-        ></div>
+        >
+          <span class="campus-map-user-location__radar" aria-hidden="true"></span>
+        </div>
       </div>
 
       <div class="campus-map__badge" aria-hidden="true">

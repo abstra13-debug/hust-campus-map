@@ -178,8 +178,93 @@
   z-index: -1;
 }
 
+/* 定位后的雷达扫描：扇形旋转 + 扩散环，播完自动淡出 */
+.campus-map-user-location__radar {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 156px;
+  height: 156px;
+  margin: -78px 0 0 -78px;
+  border-radius: 50%;
+  pointer-events: none;
+  opacity: 0;
+  transform: scale(0.4);
+}
+
+.campus-map-user-location.is-scanning .campus-map-user-location__radar {
+  animation: campus-radar-life 2600ms cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
+}
+
+.campus-map-user-location__radar::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(
+    from 0deg,
+    rgba(47, 128, 237, 0) 0deg,
+    rgba(47, 128, 237, 0) 268deg,
+    rgba(47, 128, 237, 0.45) 360deg
+  );
+  -webkit-mask: radial-gradient(circle, transparent 0 20%, #000 21% 70%, transparent 71%);
+  mask: radial-gradient(circle, transparent 0 20%, #000 21% 70%, transparent 71%);
+  animation: campus-radar-spin 1300ms linear infinite;
+}
+
+.campus-map-user-location__radar::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 2px solid rgba(47, 128, 237, 0.55);
+  animation: campus-radar-ring 1300ms cubic-bezier(0.2, 0.8, 0.2, 1) infinite;
+}
+
+@keyframes campus-radar-life {
+  0% {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+  12% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  78% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.08);
+  }
+}
+
+@keyframes campus-radar-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes campus-radar-ring {
+  0% {
+    transform: scale(0.25);
+    opacity: 0.9;
+  }
+  100% {
+    transform: scale(1.15);
+    opacity: 0;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .campus-map .pin {
     transition: none;
+  }
+
+  .campus-map-user-location.is-scanning .campus-map-user-location__radar,
+  .campus-map-user-location__radar::before,
+  .campus-map-user-location__radar::after {
+    animation: none;
   }
 }
